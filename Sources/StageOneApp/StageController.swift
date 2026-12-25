@@ -95,6 +95,7 @@ final class StageController: ObservableObject {
     }
 
     private func inventoryChanged() {
+        thumbnails.forget(allBut: inventory.aliveIDs)
         let perSpace = prefs.spacesMode == .perSpace && Spaces.isAvailable
         let newSpace = perSpace && followSpace()
         var ids = inventory.windows.map(\.id)
