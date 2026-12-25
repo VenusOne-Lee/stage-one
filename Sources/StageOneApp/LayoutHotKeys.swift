@@ -34,6 +34,10 @@ final class LayoutHotKeys {
             MeetingMode.shared.toggle()
             return
         }
+        if action == .stageshot {
+            Task { await StageshotService.shared.copyStage() }
+            return
+        }
         let c = StageController.shared
         guard c.isRunning else { return }
         if action == .grid {

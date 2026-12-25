@@ -414,6 +414,20 @@ private struct ShortcutsPane: View {
                 }
                 Note(text: "Hides private apps while you share your screen. Settings › Privacy chooses which.")
             }
+            StageCard {
+                HStack {
+                    Text("Stageshot").font(.system(size: 13.5))
+                    Spacer()
+                    ShortcutRecorder(action: .stageshot, prefs: prefs)
+                }
+                Toggle("Double-tap ⌥ too", isOn: $prefs.stageshotDoubleTap)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 13))
+                    .onChange(of: prefs.stageshotDoubleTap) { _, _ in
+                        if StageController.shared.isRunning { StageshotService.shared.install() }
+                    }
+                Note(text: "Copies every window on stage, its text and a picture, ready to paste into an AI chat. Private windows are left out.")
+            }
             Toggle("Group hotkeys (⌥1 – ⌥9)", isOn: $prefs.groupHotkeysEnabled)
                 .toggleStyle(.switch)
                 .font(.system(size: 13))

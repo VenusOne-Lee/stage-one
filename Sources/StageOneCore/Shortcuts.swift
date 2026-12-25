@@ -53,10 +53,10 @@ public enum KeyNames {
 /// SO-042: the layout shortcuts, all customisable. SO-080 adds the command bar's, which
 /// shares the storage and the conflict check.
 public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
-    case leftHalf, rightHalf, fill, grid, commandBar, meetingMode
+    case leftHalf, rightHalf, fill, grid, commandBar, meetingMode, stageshot
 
-    /// The window layout shortcuts (everything but the command bar and Meeting mode).
-    public static var layouts: [LayoutShortcut] { allCases.filter { $0 != .commandBar && $0 != .meetingMode } }
+    /// The window layout shortcuts (everything but the command bar, Meeting mode and Stageshot).
+    public static var layouts: [LayoutShortcut] { allCases.filter { $0 != .commandBar && $0 != .meetingMode && $0 != .stageshot } }
 
     public var title: String {
         switch self {
@@ -66,6 +66,7 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .grid: return "Grid"
         case .commandBar: return "Command bar"
         case .meetingMode: return "Meeting mode"
+        case .stageshot: return "Stageshot"
         }
     }
 
@@ -81,6 +82,8 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .commandBar: return Shortcut(keyCode: 49, modifiers: Shortcut.control)
         // SO-110: ⌃⌥M (the prototype's ⌘⇧M is taken by Chrome and others).
         case .meetingMode: return Shortcut(keyCode: 46, modifiers: m)
+        // SO-141: ⌃⌥S copies the stage (double-tap ⌥ does too).
+        case .stageshot: return Shortcut(keyCode: 1, modifiers: m)
         }
     }
 
