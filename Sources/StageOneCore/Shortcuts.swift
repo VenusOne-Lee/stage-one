@@ -20,13 +20,15 @@ public struct Shortcut: Codable, Sendable, Equatable, Hashable {
     public var isUsable: Bool { modifiers & (Self.command | Self.option | Self.control) != 0 }
 
     /// "⌃⌥←", in the order macOS menus use.
-    public var display: String {
+    public var display: String { Self.display(modifiers: modifiers) + KeyNames.name(keyCode) }
+
+    static func display(modifiers: UInt32) -> String {
         var s = ""
-        if modifiers & Self.control != 0 { s += "⌃" }
-        if modifiers & Self.option != 0 { s += "⌥" }
-        if modifiers & Self.shift != 0 { s += "⇧" }
-        if modifiers & Self.command != 0 { s += "⌘" }
-        return s + KeyNames.name(keyCode)
+        if modifiers & control != 0 { s += "⌃" }
+        if modifiers & option != 0 { s += "⌥" }
+        if modifiers & shift != 0 { s += "⇧" }
+        if modifiers & command != 0 { s += "⌘" }
+        return s
     }
 }
 
@@ -40,7 +42,7 @@ public enum KeyNames {
             29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9",
             123: "←", 124: "→", 125: "↓", 126: "↑",
             36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 117: "⌦", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
-            27: "-", 24: "=", 33: "[", 30: "]", 41: ";", 39: "'", 43: ",", 47: ".", 44: "/", 42: "\\", 50: "`",
+            27: "-", 24: "=", 33: "[", 30: "]", 41: ";", 39: "'", 43: ",", 47: ".", 44: "/", 42: "\\", 50: "`", 10: "§",
         ]
         let fkeys: [UInt32] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
         for (i, code) in fkeys.enumerated() { t[code] = "F\(i + 1)" }
@@ -50,13 +52,16 @@ public enum KeyNames {
     public static func name(_ keyCode: UInt32) -> String { table[keyCode] ?? "Key \(keyCode)" }
 }
 
-/// SO-042: the layout shortcuts, all customisable. SO-080 adds the command bar's, which
-/// shares the storage and the conflict check.
+/// SO-042: the shortcuts that can be changed. SO-080 adds the command bar's and SO-155 the
+/// group ones, which share the storage and the conflict check.
 public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
     case leftHalf, rightHalf, fill, grid, commandBar, meetingMode, stageshot
+    case nextGroup, previousGroup, lastGroup, moveToNewGroup, cycleWindows
 
-    /// The window layout shortcuts (everything but the command bar, Meeting mode and Stageshot).
-    public static var layouts: [LayoutShortcut] { allCases.filter { $0 != .commandBar && $0 != .meetingMode && $0 != .stageshot } }
+    /// The window layout shortcuts.
+    public static let layouts: [LayoutShortcut] = [.leftHalf, .rightHalf, .fill, .grid]
+    /// SO-155: moving between groups, and between the windows on stage.
+    public static let groups: [LayoutShortcut] = [.nextGroup, .previousGroup, .lastGroup, .moveToNewGroup, .cycleWindows]
 
     public var title: String {
         switch self {
@@ -67,10 +72,14 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .commandBar: return "Command bar"
         case .meetingMode: return "Meeting mode"
         case .stageshot: return "Stageshot"
+        case .nextGroup: return "Next group"
+        case .previousGroup: return "Previous group"
+        case .lastGroup: return "Last group"
+        case .moveToNewGroup: return "Move window to a new group"
+        case .cycleWindows: return "Next window on stage"
         }
     }
 
-    /// ⌃⌥← → ↑ for halves and fill, ⌃⌥G for grid, ⌃Space for the command bar, ⌃⌥M for Meeting mode.
     public var defaultShortcut: Shortcut {
         let m = Shortcut.control | Shortcut.option
         switch self {
@@ -84,14 +93,118 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .meetingMode: return Shortcut(keyCode: 46, modifiers: m)
         // SO-141: ⌃⌥S copies the stage (double-tap ⌥ does too).
         case .stageshot: return Shortcut(keyCode: 1, modifiers: m)
+        // SO-155: ⌃⌥ types nothing on any layout, and macOS itself only uses ⌃⌥Space.
+        // Tab is the switching key people know: ⌘⇥ is macOS's, ⌃⇥ changes browser tabs and
+        // ⌥⇥ is AltTab's.
+        case .nextGroup: return Shortcut(keyCode: 48, modifiers: m)
+        case .previousGroup: return Shortcut(keyCode: 48, modifiers: m | Shortcut.shift)
+        // L for last and W for window: Rectangle and Magnet use neither with ⌃⌥. Not ⌃⌥`,
+        // because that key sits elsewhere on ISO keyboards.
+        case .lastGroup: return Shortcut(keyCode: 37, modifiers: m)
+        case .cycleWindows: return Shortcut(keyCode: 13, modifiers: m)
+        // Next to ⌃⌥1 to ⌃⌥9, which move the window to an existing group. ⌃⌥N runs code in VS Code.
+        case .moveToNewGroup: return Shortcut(keyCode: 29, modifiers: m)
         }
     }
 
     /// The shortcut in effect, given the user's overrides.
     public func shortcut(in overrides: [String: Shortcut]) -> Shortcut { overrides[rawValue] ?? defaultShortcut }
+}
 
-    /// Another action already using `shortcut`, if any.
-    public static func conflict(for shortcut: Shortcut, except action: LayoutShortcut, overrides: [String: Shortcut]) -> LayoutShortcut? {
-        allCases.first { $0 != action && $0.shortcut(in: overrides) == shortcut }
+/// SO-155: the modifier held with 1 to 9.
+public enum DigitModifier: String, Codable, Sendable, CaseIterable {
+    case option, control, controlOption, optionShift, optionCommand, controlCommand
+
+    public var modifiers: UInt32 {
+        switch self {
+        case .option: return Shortcut.option
+        case .control: return Shortcut.control
+        case .controlOption: return Shortcut.control | Shortcut.option
+        case .optionShift: return Shortcut.option | Shortcut.shift
+        case .optionCommand: return Shortcut.option | Shortcut.command
+        case .controlCommand: return Shortcut.control | Shortcut.command
+        }
+    }
+
+    public var display: String { Shortcut.display(modifiers: modifiers) }
+
+    /// The number row's key codes. They name positions, so the same keys work on layouts that
+    /// need ⇧ for digits (French AZERTY). The order isn't numeric: 5 is 23 and 6 is 22.
+    static let digitKeyCodes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+
+    /// The shortcuts for 1 to 9, in order.
+    public var shortcuts: [Shortcut] { Self.digitKeyCodes.map { Shortcut(keyCode: $0, modifiers: modifiers) } }
+
+    /// The digits whose keys type something people need, given what each one types with this
+    /// modifier. ⌥5 to ⌥9 are [ ] | { } on a German keyboard, and ⌥3 is # on a British one.
+    public static func neededCharacters(typed: [String]) -> [(digit: Int, character: String)] {
+        typed.enumerated().compactMap { i, s -> (digit: Int, character: String)? in
+            guard let c = s.unicodeScalars.first, s.unicodeScalars.count == 1,
+                  (0x21...0x7e).contains(c.value) || s == "€" else { return nil }
+            return (digit: i + 1, character: s)
+        }
+    }
+}
+
+/// SO-155: what a shortcut does, for registering it and for naming conflicts.
+public enum ShortcutOwner: Sendable, Hashable {
+    case action(LayoutShortcut)
+    case group(Int)
+    case moveToGroup(Int)
+    case saveScene
+
+    public var title: String {
+        switch self {
+        case .action(let a): return a.title
+        case .group(let n): return "Switch to group \(n)"
+        case .moveToGroup(let n): return "Move window to group \(n)"
+        case .saveScene: return "Save scene"
+        }
+    }
+}
+
+/// SO-155: which shortcuts to register. Each key combination goes to one owner; the others are
+/// listed in `blocked` so Settings can say so.
+public struct ShortcutPlan: Sendable, Equatable {
+    public struct Entry: Sendable, Equatable {
+        public var owner: ShortcutOwner
+        public var shortcut: Shortcut
+    }
+
+    public static let saveScene = Shortcut(keyCode: 1, modifiers: Shortcut.command | Shortcut.shift)
+
+    public private(set) var active: [Entry] = []
+    /// The owner that lost its shortcut, and the one that has it.
+    public private(set) var blocked: [ShortcutOwner: ShortcutOwner] = [:]
+
+    /// Shortcuts the user picked come first, so a default added by an update never takes them.
+    public init(overrides: [String: Shortcut], groupKeys: DigitModifier?, moveKeys: DigitModifier?) {
+        var picked: [Entry] = [], defaults: [Entry] = []
+        for action in LayoutShortcut.allCases {
+            let entry = Entry(owner: .action(action), shortcut: action.shortcut(in: overrides))
+            if overrides[action.rawValue] != nil { picked.append(entry) } else { defaults.append(entry) }
+        }
+        let groups = (groupKeys?.shortcuts ?? []).enumerated().map { Entry(owner: .group($0.offset + 1), shortcut: $0.element) }
+        let moves = (moveKeys?.shortcuts ?? []).enumerated().map { Entry(owner: .moveToGroup($0.offset + 1), shortcut: $0.element) }
+
+        var taken: [Shortcut: ShortcutOwner] = [:]
+        var wanted = picked
+        wanted.append(Entry(owner: .saveScene, shortcut: Self.saveScene))
+        wanted += groups
+        wanted += defaults
+        wanted += moves
+        for entry in wanted {
+            if let winner = taken[entry.shortcut] {
+                blocked[entry.owner] = winner
+            } else {
+                taken[entry.shortcut] = entry.owner
+                active.append(entry)
+            }
+        }
+    }
+
+    /// What already uses `shortcut`, leaving out the owner being changed.
+    public func conflict(for shortcut: Shortcut, except owner: ShortcutOwner) -> ShortcutOwner? {
+        active.first { $0.shortcut == shortcut && $0.owner != owner }?.owner
     }
 }

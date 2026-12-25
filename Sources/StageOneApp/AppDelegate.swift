@@ -4,7 +4,12 @@ import WindowKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var launched = false
+    /// Links that opened the app; run once the engine had its chance to start.
+    private var launchLinks: [URL] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let previous = Lifecycle.started()
         CrashSafety.install()
         Panels.shared.handlers[.saveScene] = { SaveSceneHotKey.showSaveBox() }
         Panels.shared.handlers[.scenes] = { ScenesPanel.show() }
@@ -23,9 +28,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if !Permissions.accessibility {
             OnboardingWindow.shared.show(from: .accessibility)
         }
-        if !Permissions.accessibility { Engine.watchForAccessibility() }
+        Engine.watchAccessibility()
+        // Runs while paused too, so `stage resume` and `stage status` get an answer.
+        CommandServer.shared.start()
         UpdateChecker.shared.start()
         SpotlightIndex.shared.install()
+        Lifecycle.onSecondCopy { AppDelegate.showWindow() }
+        if previous == .unexpected(told: false) { explainUnexpectedExit() }
+        launched = true
+        for link in launchLinks { CommandRouter.open(link) }
+        launchLinks = []
+    }
+
+    /// Stage One closed without quitting and the user hasn't been told yet. Waits a moment so
+    /// the engine's own messages at launch don't replace this one.
+    private func explainUnexpectedExit() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                Toast.shared.show("Stage One closed unexpectedly last time", detail: "It's running again.",
+                                  action: (title: "Report", run: { FeedbackService.send() }), duration: 10)
+            }
+        }
+    }
+
+    /// Opening Stage One while it runs. It has no Dock icon, so show a window or nothing seems to happen.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppDelegate.showWindow()
+        return false
+    }
+
+    private static func showWindow() {
+        if !Preferences.shared.onboardingDone {
+            OnboardingWindow.shared.show()
+        } else if !Permissions.accessibility {
+            OnboardingWindow.shared.show(from: .accessibility)
+        } else {
+            SettingsWindow.shared.show()
+        }
     }
 
     /// SO-091: a scene picked in Spotlight.
@@ -39,58 +78,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         let files = urls.filter { $0.isFileURL && $0.pathExtension == StageScene.fileExtension }
         if !files.isEmpty { SceneFiles.open(files) }
-        for url in urls where url.scheme == "stageone" && StageController.shared.isRunning { CommandRouter.open(url) }
+        let links = urls.filter { $0.scheme == "stageone" }
+        guard launched else { launchLinks += links; return }
+        for link in links { CommandRouter.open(link) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        StageController.shared.stop()
+        Lifecycle.end(Lifecycle.quitReason())
     }
 }
 
-/// Starts the window engine and the strip once Accessibility is trusted.
+/// Runs the window engine and the strip while Accessibility is trusted and Stage One isn't paused.
 @MainActor
 enum Engine {
+    enum State { case running, paused, needsAccess }
+
     private static var watcher: Timer?
+    /// Held while running: without it macOS may nap an app that shows no windows, which slows
+    /// its timers and events.
+    private static var activity: (any NSObjectProtocol)?
+
+    static var state: State {
+        if Preferences.shared.paused { return .paused }
+        return StageController.shared.isRunning ? .running : .needsAccess
+    }
 
     /// Starts the controller and the strip if Accessibility is trusted and Stage One is not paused.
     static func startIfReady() {
         guard Permissions.accessibility, !Preferences.shared.paused else { return }
-        if !StageController.shared.isRunning { StageController.shared.start() }
+        if !StageController.shared.isRunning {
+            StageController.shared.start()
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                             reason: "Managing windows")
+        }
         StripManager.shared.start()
+        MenuBarController.shared.refreshIcon()
     }
 
     /// Pause Stage One: puts every window back and hides the strip until resumed.
     static func pause() {
         Preferences.shared.paused = true
-        StageController.shared.stop()
+        stop()
         StripManager.shared.stop()
+        MenuBarController.shared.refreshIcon()
     }
 
     /// Resume after a pause. Without Accessibility, reopens the walkthrough at that step.
     static func resume() {
         Preferences.shared.paused = false
         startIfReady()
-        if !Permissions.accessibility {
-            OnboardingWindow.shared.show(from: .accessibility)
-            watchForAccessibility()
-        }
+        MenuBarController.shared.refreshIcon()
+        if !Permissions.accessibility { OnboardingWindow.shared.show(from: .accessibility) }
     }
 
-    /// Polls once a second until Accessibility is granted, then starts the engine. No relaunch needed.
-    static func watchForAccessibility() {
+    /// Follows Accessibility for as long as the app runs: starts the engine when access is
+    /// given and stops it when access is taken away. No relaunch needed either way.
+    static func watchAccessibility() {
         guard watcher == nil else { return }
         let t = Timer(timeInterval: 1, repeats: true) { _ in
-            MainActor.assumeIsolated { Engine.tick() }
+            MainActor.assumeIsolated { Engine.checkAccessibility() }
         }
-        t.tolerance = 0.3
+        t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)
         watcher = t
     }
 
-    private static func tick() {
-        guard Permissions.accessibility else { return }
-        watcher?.invalidate()
-        watcher = nil
-        startIfReady()
+    private static func checkAccessibility() {
+        let running = StageController.shared.isRunning
+        if running, !Permissions.accessibility {
+            // The rescan notices the missing access, so the strip (left up) explains it.
+            StageController.shared.inventory.rescan()
+            stop()
+            MenuBarController.shared.refreshIcon()
+            Lifecycle.note("Accessibility access was taken away")
+        } else if !running, Permissions.accessibility, !Preferences.shared.paused {
+            startIfReady()
+            Lifecycle.note("Accessibility access is on")
+        }
+    }
+
+    private static func stop() {
+        if StageController.shared.isRunning { StageController.shared.stop() }
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
     }
 }

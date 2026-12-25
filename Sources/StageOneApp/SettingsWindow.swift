@@ -60,6 +60,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // Closing mid-recording must not leave the hotkeys off.
+        ShortcutCapture.end()
+        LayoutHotKeys.refresh()
         window = nil
     }
 }
@@ -238,6 +241,17 @@ private struct GeneralPane: View {
                 }
             }
             StageCard {
+                SettingRow(title: "New apps open", detail: newAppsDetail) {
+                    Picker("", selection: $prefs.newAppPlacement) {
+                        Text("In this stage").tag(NewAppPlacement.currentStage)
+                        Text("In their own stage").tag(NewAppPlacement.ownStage)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 260)
+                }
+            }
+            StageCard {
                 SettingRow(title: "Setup", detail: "Walk through permissions and Stage Manager again.") {
                     Button("Run setup again") { OnboardingWindow.shared.show() }
                         .buttonStyle(StageButtonStyle(kind: .ghost))
@@ -247,12 +261,19 @@ private struct GeneralPane: View {
         .onChange(of: prefs.spacesMode) { _, _ in StageController.shared.spacesModeChanged() }
         .onAppear {
             stageManagerOn = AppleStageManager.isOn
-            let enabled = SMAppService.mainApp.status == .enabled
-            if prefs.launchAtLogin != enabled { prefs.launchAtLogin = enabled }
-            launchOn = enabled
+            syncLaunchAtLogin()
         }
+        // It can also be changed in System Settings › Login Items.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in syncLaunchAtLogin() }
         .onChange(of: launchOn) { _, on in setLaunchAtLogin(on) }
         .onChange(of: stageManagerOn) { _, on in setStageManager(on) }
+    }
+
+    private func syncLaunchAtLogin() {
+        let enabled = SMAppService.mainApp.status == .enabled
+        if prefs.launchAtLogin != enabled { prefs.launchAtLogin = enabled }
+        if launchOn != enabled { launchOn = enabled }
+        if enabled { loginError = nil }
     }
 
     /// Both setters are no-ops when the system already matches, so syncing the toggles in onAppear is safe.
@@ -265,6 +286,11 @@ private struct GeneralPane: View {
         } catch {
             loginError = "Couldn't change this: \(error.localizedDescription)"
         }
+        if on, service.status == .requiresApproval {
+            // Switched off in System Settings before; only the user can switch it back on there.
+            loginError = "Switch Stage One on under Login Items in System Settings."
+            SMAppService.openSystemSettingsLoginItems()
+        }
         let enabled = service.status == .enabled
         prefs.launchAtLogin = enabled
         if launchOn != enabled { launchOn = enabled }
@@ -276,6 +302,13 @@ private struct GeneralPane: View {
         let now = AppleStageManager.isOn
         prefs.stageManagerTurnedOff = !now
         if stageManagerOn != now { stageManagerOn = now }
+    }
+
+    private var newAppsDetail: String {
+        switch prefs.newAppPlacement {
+        case .currentStage: return "A new app joins the windows on stage."
+        case .ownStage: return "A new app takes the stage. New windows of an app already on stage stay with it."
+        }
     }
 
     private var spacesDetail: String {
@@ -369,21 +402,14 @@ private struct StripDockPane: View {
 private struct ShortcutsPane: View {
     @ObservedObject var prefs: Preferences
 
-    private static let fixed: [(keys: String, action: String)] = [
-        ("⌥1 – ⌥9", "Switch to group 1 to 9"),
-        ("⌘⇧S", "Save scene"),
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            GroupShortcutsCard(prefs: prefs)
             StageCard {
-                ForEach(Array(Self.fixed.enumerated()), id: \.offset) { i, row in
-                    if i > 0 { Divider().opacity(0.5) }
-                    HStack {
-                        Text(row.action).font(.system(size: 13.5))
-                        Spacer()
-                        KeyCap(text: row.keys)
-                    }
+                HStack {
+                    Text("Save scene").font(.system(size: 13.5))
+                    Spacer()
+                    KeyCap(text: ShortcutPlan.saveScene.display)
                 }
             }
             StageCard {
@@ -428,10 +454,9 @@ private struct ShortcutsPane: View {
                     }
                 Note(text: "Copies every window on stage, its text and a picture, ready to paste into an AI chat. Private windows are left out.")
             }
-            Toggle("Group hotkeys (⌥1 – ⌥9)", isOn: $prefs.groupHotkeysEnabled)
-                .toggleStyle(.switch)
-                .font(.system(size: 13))
         }
+        // Other apps may have taken or given back keys since the last look.
+        .onAppear { LayoutHotKeys.refresh() }
     }
 }
 
@@ -459,16 +484,28 @@ private enum ShortcutCapture {
 }
 
 /// SO-042: click, then press the new keys.
-private struct ShortcutRecorder: View {
+struct ShortcutRecorder: View {
     let action: LayoutShortcut
     @ObservedObject var prefs: Preferences
+    @ObservedObject private var hotKeys = HotKeys.shared
     @State private var recording = false
     @State private var problem: String?
 
+    init(action: LayoutShortcut, prefs: Preferences) {
+        self.action = action
+        self.prefs = prefs
+    }
+
+    /// Why the shortcut in effect may not work (SO-155).
+    private var standingProblem: String? {
+        if let winner = prefs.shortcutPlan.blocked[.action(action)] { return "Used by \(winner.title)" }
+        return hotKeys.problem(with: action.shortcut(in: prefs.layoutShortcuts))
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            if let problem {
-                Text(problem).font(.system(size: 11)).foregroundStyle(Theme.danger)
+            if let text = problem ?? (recording ? nil : standingProblem) {
+                Text(text).font(.system(size: 11)).foregroundStyle(Theme.danger)
             }
             Button { recording ? stop() : start() } label: {
                 Text(recording ? "Type shortcut…" : action.shortcut(in: prefs.layoutShortcuts).display)
@@ -489,8 +526,7 @@ private struct ShortcutRecorder: View {
     private func start() {
         problem = nil
         recording = true
-        // The hotkeys would fire instead of reaching the recorder.
-        LayoutHotKeys.shared.uninstall()
+        LayoutHotKeys.suspend()
         ShortcutCapture.begin { code, flags in handle(code, flags) }
     }
 
@@ -498,18 +534,13 @@ private struct ShortcutRecorder: View {
         ShortcutCapture.end()
         if recording {
             recording = false
-            if StageController.shared.isRunning { LayoutHotKeys.shared.install() }
+            LayoutHotKeys.refresh()
         }
     }
 
     private func handle(_ keyCode: UInt16, _ modifierFlags: NSEvent.ModifierFlags) {
         let code = UInt32(keyCode)
-        let flags = modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var mods: UInt32 = 0
-        if flags.contains(.command) { mods |= Shortcut.command }
-        if flags.contains(.shift) { mods |= Shortcut.shift }
-        if flags.contains(.option) { mods |= Shortcut.option }
-        if flags.contains(.control) { mods |= Shortcut.control }
+        let mods = Shortcut.modifiers(from: modifierFlags)
         if mods == 0 && code == 53 { stop(); return }                       // Esc
         if mods == 0 && (code == 51 || code == 117) {                        // ⌫ resets
             prefs.layoutShortcuts[action.rawValue] = nil
@@ -517,7 +548,7 @@ private struct ShortcutRecorder: View {
         }
         let s = Shortcut(keyCode: code, modifiers: mods)
         guard s.isUsable else { problem = "Add ⌃, ⌥ or ⌘"; return }
-        if let other = LayoutShortcut.conflict(for: s, except: action, overrides: prefs.layoutShortcuts) {
+        if let other = prefs.shortcutPlan.conflict(for: s, except: .action(action)) {
             problem = "Used by \(other.title)"
             return
         }

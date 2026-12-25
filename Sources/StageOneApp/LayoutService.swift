@@ -8,6 +8,9 @@ import WindowKit
 @MainActor
 enum LayoutService {
     private static var installed = false
+    /// Which window sits in which slot, by group.
+    private static var slots: [UUID: [CGWindowID]] = [:]
+    private static var pending: DispatchWorkItem?
 
     static func install() {
         guard !installed else { return }
@@ -17,7 +20,11 @@ enum LayoutService {
             frames(for: group)[id]
         }
         StageController.shared.onWindowEvent.append { e in
-            if case .created(let id) = e { LayoutService.windowOpened(id) }
+            switch e {
+            case .created(let id): LayoutService.windowOpened(id)
+            case .destroyed(let id): LayoutService.windowClosed(id)
+            default: break
+            }
         }
         LayoutBar.shared.install()
     }
@@ -28,15 +35,15 @@ enum LayoutService {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             MainActor.assumeIsolated {
                 let c = StageController.shared
-                guard installed, c.isRunning, !c.isSwitching,
+                guard installed, c.isRunning,
                       SceneRestore.lastRestoreAt.map({ Date().timeIntervalSince($0) > 8 }) ?? true,
                       let w = c.inventory[id], !c.parking.isParked(id),
                       let g = c.desk.active, g.windowIDs.contains(id) else { return }
                 if g.layout != .free {
-                    arrangeActive()
+                    rearrange(after: 0)
                     return
                 }
-                guard let area = usableArea(for: g) else { return }
+                guard !c.isSwitching, let area = usableArea(for: g) else { return }
                 let front = g.windowIDs.first { $0 != id && c.inventory[$0] != nil && !c.parking.isParked($0) }
                     .flatMap { c.inventory[$0]?.frame }
                 // Only step a window the app opened on top of another one, or outside the stage.
@@ -47,8 +54,36 @@ enum LayoutService {
         }
     }
 
+    /// The windows left on a stage with a layout take up the room, in the same order.
+    private static func windowClosed(_ id: CGWindowID) {
+        guard installed, let g = StageController.shared.desk.active, g.layout != .free,
+              slots[g.id]?.contains(id) == true else { return }
+        rearrange(after: 0.3)
+    }
+
+    /// Arranges the stage once, after a burst of windows opening or closing and any switch.
+    private static func rearrange(after delay: TimeInterval, learning: Bool = true) {
+        pending?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                let c = StageController.shared
+                guard installed, c.isRunning else { return }
+                if c.isSwitching || NSEvent.pressedMouseButtons & 1 != 0 {
+                    rearrange(after: 0.2, learning: learning)
+                } else {
+                    arrange(animated: true, learning: learning)
+                }
+            }
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
     static func uninstall() {
+        installed = false
+        pending?.cancel()
         LayoutBar.shared.uninstall()
+        installed = false
     }
 
     /// The usable area a group lives in: its display, or the display holding its front window.
@@ -64,9 +99,11 @@ enum LayoutService {
     /// Target frames for every window of a group under its layout (empty for Free).
     static func frames(for group: StageGroup) -> [CGWindowID: CGRect] {
         let c = StageController.shared
-        let ids = group.windowIDs.filter { c.inventory[$0] != nil }
-        guard let area = usableArea(for: group),
-              let rects = LayoutEngine.frames(for: group.layout, count: ids.count, in: area) else { return [:] }
+        guard group.layout != .free, let area = usableArea(for: group) else { return [:] }
+        let ids = LayoutSlots.order(slots[group.id] ?? [], windows: group.windowIDs.filter { c.inventory[$0] != nil })
+        slots[group.id] = ids
+        let mins = ids.map { c.inventory[$0]?.learnedMinSize ?? .zero }
+        guard let rects = LayoutEngine.frames(for: group.layout, count: ids.count, in: area, minSizes: mins) else { return [:] }
         return Dictionary(uniqueKeysWithValues: zip(ids, rects))
     }
 
@@ -75,17 +112,33 @@ enum LayoutService {
         let c = StageController.shared
         guard let gid = c.desk.activeID else { return }
         c.mutateDesk { d in if let i = d.groups.firstIndex(where: { $0.id == gid }) { d.groups[i].layout = kind } }
+        slots = slots.filter { id, _ in id != gid && c.desk.groups.contains { $0.id == id } }  // the front window goes first again
         arrangeActive()
         Toast.shared.show("Layout: \(kind.title)", duration: 1.6)
     }
 
-    static func arrangeActive(animated: Bool = true) {
+    static func arrangeActive(animated: Bool = true) { arrange(animated: animated, learning: true) }
+
+    /// With `learning`, a window that turns out to be bigger than its slot gets one more
+    /// arrangement that makes room for it.
+    private static func arrange(animated: Bool, learning: Bool) {
         let c = StageController.shared
-        guard let g = c.desk.active else { return }
+        guard c.isRunning, let g = c.desk.active else { return }
         for (id, frame) in frames(for: g) {
             guard let w = c.inventory[id], !c.parking.isParked(id) else { continue }
-            if animated { c.mover.animate(w, to: frame, duration: 0.45) } else { c.mover.setFrame(w, frame) }
+            if animated {
+                c.mover.animate(w, to: frame, duration: 0.45) { got in
+                    if learning { makeRoom(for: got, in: frame) }
+                }
+            } else {
+                let got = c.mover.setFrame(w, frame)
+                if learning { makeRoom(for: got, in: frame) }
+            }
         }
+    }
+
+    private static func makeRoom(for got: CGRect, in slot: CGRect) {
+        if got.width > slot.width + 1 || got.height > slot.height + 1 { rearrange(after: 0.1, learning: false) }
     }
 }
 

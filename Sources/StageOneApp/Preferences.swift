@@ -17,14 +17,19 @@ final class Preferences: ObservableObject {
     @Published var launchAtLogin: Bool { didSet { d.set(launchAtLogin, forKey: "launchAtLogin") } }
     /// Name of the scene currently on stage, if any.
     @Published var currentScene: String? { didSet { d.set(currentScene, forKey: "currentScene") } }
-    /// Hotkey modifier for group switching (⌥ by default).
+    /// Group switching with 1 to 9 (⌥ by default).
     @Published var groupHotkeysEnabled: Bool { didSet { d.set(groupHotkeysEnabled, forKey: "groupHotkeysEnabled") } }
+    @Published var groupHotkeyModifier: DigitModifier { didSet { d.set(groupHotkeyModifier.rawValue, forKey: "groupHotkeyModifier") } }
+    /// SO-155: moving the focused window to group 1 to 9, nil when turned off.
+    @Published var moveHotkeyModifier: DigitModifier? { didSet { d.set(moveHotkeyModifier?.rawValue ?? "off", forKey: "moveHotkeyModifier") } }
     /// SO-141: double-tap ⌥ copies the stage (⌃⌥S always does).
     @Published var stageshotDoubleTap: Bool { didSet { d.set(stageshotDoubleTap, forKey: "stageshotDoubleTap") } }
     /// SO-002: Stage One turned Apple's Stage Manager off, so Settings can offer to turn it back on.
     @Published var stageManagerTurnedOff: Bool { didSet { d.set(stageManagerTurnedOff, forKey: "stageManagerTurnedOff") } }
     /// SO-014: one set of groups for every Space, or one per Space.
     @Published var spacesMode: SpacesMode { didSet { d.set(spacesMode.rawValue, forKey: "spacesMode") } }
+    /// SO-154: where a newly opened app goes.
+    @Published var newAppPlacement: NewAppPlacement { didSet { d.set(newAppPlacement.rawValue, forKey: "newAppPlacement") } }
     /// SO-042: layout shortcuts the user changed, by `LayoutShortcut` raw value.
     @Published var layoutShortcuts: [String: Shortcut] {
         didSet { d.set(try? JSONEncoder().encode(layoutShortcuts), forKey: "layoutShortcuts") }
@@ -49,6 +54,17 @@ final class Preferences: ObservableObject {
         set { d.set(newValue, forKey: "desk") }
     }
 
+    /// SO-150: the login `savedDesk` belongs to; its window ids mean nothing in another one.
+    var deskLogin: String? {
+        get { d.string(forKey: "deskLogin") }
+        set { d.set(newValue, forKey: "deskLogin") }
+    }
+    /// SO-150: the last session is still being restored.
+    var restoreOpen: Bool {
+        get { d.bool(forKey: "restoreOpen") }
+        set { d.set(newValue, forKey: "restoreOpen") }
+    }
+
     /// SO-014: the desks of Spaces that aren't showing, and which Space the desk belongs to.
     var savedSpaceDesks: Data? {
         get { d.data(forKey: "spaceDesks") }
@@ -69,6 +85,9 @@ final class Preferences: ObservableObject {
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         currentScene = d.string(forKey: "currentScene")
         groupHotkeysEnabled = d.object(forKey: "groupHotkeysEnabled") as? Bool ?? true
+        groupHotkeyModifier = DigitModifier(rawValue: d.string(forKey: "groupHotkeyModifier") ?? "") ?? .option
+        let moveKeys = d.string(forKey: "moveHotkeyModifier")
+        moveHotkeyModifier = moveKeys == "off" ? nil : DigitModifier(rawValue: moveKeys ?? "") ?? .controlOption
         stageshotDoubleTap = d.object(forKey: "stageshotDoubleTap") as? Bool ?? true
         stageManagerTurnedOff = d.bool(forKey: "stageManagerTurnedOff")
         layoutShortcuts = d.data(forKey: "layoutShortcuts").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
@@ -77,5 +96,6 @@ final class Preferences: ObservableObject {
         meetingAuto = d.object(forKey: "meetingAuto") as? Bool ?? true
         mcpAllowed = d.stringArray(forKey: "mcpAllowed") ?? []
         spacesMode = SpacesMode(rawValue: d.string(forKey: "spacesMode") ?? "") ?? .shared
+        newAppPlacement = NewAppPlacement(rawValue: d.string(forKey: "newAppPlacement") ?? "") ?? .ownStage
     }
 }

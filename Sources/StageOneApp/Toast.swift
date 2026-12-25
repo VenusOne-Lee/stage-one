@@ -11,23 +11,30 @@ final class Toast {
     private var panel: NSPanel?
     private var hideWork: DispatchWorkItem?
     private let model = ToastModel()
+    /// Counts toasts, so one that is fading out can't take a newer one with it.
+    private var shown = 0
 
     func show(_ text: String, detail: String? = nil, action: (title: String, run: () -> Void)? = nil,
               duration: TimeInterval = 4, progress: Bool = false) {
         model.text = text
         model.detail = detail
         model.actionTitle = action?.title
-        model.action = action.map { a in { a.run(); Toast.shared.hide() } }
+        model.action = action.map { a in { Toast.shared.hide(); a.run() } }
         model.showsProgress = progress
         let p = panel ?? makePanel()
         panel = p
         position(p)
-        p.alphaValue = 0
+        shown += 1
+        if !p.isVisible { p.alphaValue = 0 }
         p.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
             p.animator().alphaValue = 1
         }
+        let parts: [String?] = [text, detail, action.map { "\($0.title) available" }]
+        let spoken = parts.compactMap { $0 }.joined(separator: ". ")
+        NSAccessibility.post(element: p, notification: .announcementRequested,
+                             userInfo: [.announcement: spoken, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         hideWork?.cancel()
         if duration > 0 {
             let work = DispatchWorkItem { MainActor.assumeIsolated { Toast.shared.hide() } }
@@ -39,12 +46,17 @@ final class Toast {
     func hide() {
         hideWork?.cancel()
         guard let p = panel else { return }
+        let hiding = shown
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.2
             p.animator().alphaValue = 0
         }, completionHandler: {
-            MainActor.assumeIsolated { Toast.shared.panel?.orderOut(nil) }
+            MainActor.assumeIsolated { Toast.shared.finishHiding(hiding) }
         })
+    }
+
+    private func finishHiding(_ toast: Int) {
+        if toast == shown { panel?.orderOut(nil) }
     }
 
     private func makePanel() -> NSPanel {
@@ -58,7 +70,9 @@ final class Toast {
         p.hasShadow = false
         p.appearance = NSAppearance(named: .aqua)
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-        p.contentView = NSHostingView(rootView: ToastView(model: model))
+        p.title = "Stage One message"
+        p.setAccessibilitySubrole(.systemFloatingWindow)
+        p.contentView = PanelHostingView(rootView: ToastView(model: model))
         return p
     }
 
@@ -87,7 +101,7 @@ struct ToastView: View {
             if model.showsProgress {
                 ProgressView().controlSize(.small).tint(Theme.spot)
             } else {
-                Image(nsImage: Mark.image(size: 16))
+                Image(nsImage: Mark.image(size: 16)).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
@@ -99,14 +113,15 @@ struct ToastView: View {
                 Button(title) { model.action?() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.spot)
+                    .foregroundStyle(Theme.ink)
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Capsule().fill(Theme.spotSoft))
+                    .contentShape(Capsule())
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(GlassBack(shape: Capsule()))
         .background(Capsule().fill(.regularMaterial))
-        .background(Capsule().fill(Theme.glass))
         .overlay(Capsule().strokeBorder(Theme.line))
         .shadow(color: Color(hex: 0x7a4a2a, alpha: 0.18), radius: 14, y: 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

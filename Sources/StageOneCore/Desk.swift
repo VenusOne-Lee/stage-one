@@ -44,6 +44,9 @@ public struct StageGroup: Codable, Sendable, Identifiable, Equatable {
     public var displayID: String?
     /// Window ids in stacking order, front first.
     public var windowIDs: [UInt32]
+    /// Set when the group's last window closed while it was on stage: it goes away once it leaves
+    /// the stage. Unlike an empty group made by hand, which stays.
+    var emptied: Bool?
 
     public init(id: UUID = UUID(), name: String, color: String = GroupColor.palette[0],
                 layout: LayoutKind = .free, displayID: String? = nil, windowIDs: [UInt32] = []) {
@@ -58,6 +61,9 @@ public struct StageGroup: Codable, Sendable, Identifiable, Equatable {
 
 /// Groups plus which one is on stage. Pure value type; the app owns one and mutates it.
 public struct Desk: Codable, Sendable, Equatable {
+    /// Names Stage One gives groups that hold no app yet.
+    private static let placeholderNames: Set<String> = ["Desk", "New group"]
+
     public var groups: [StageGroup]
     public var activeID: UUID?
 
@@ -90,8 +96,10 @@ public struct Desk: Codable, Sendable, Equatable {
         return g
     }
 
-    /// Moves a window into a group (removing it from any other group).
+    /// Moves a window into a group (removing it from any other group). Does nothing when the
+    /// group is gone, so an old Undo can't leave the window in no group.
     public mutating func move(windowID: UInt32, to groupID: UUID) {
+        guard groups.contains(where: { $0.id == groupID }) else { return }
         for i in groups.indices { groups[i].windowIDs.removeAll { $0 == windowID } }
         if let i = groups.firstIndex(where: { $0.id == groupID }) { groups[i].windowIDs.insert(windowID, at: 0) }
     }
@@ -103,53 +111,94 @@ public struct Desk: Codable, Sendable, Equatable {
         sync(liveWindowIDs: liveWindowIDs, aliveIDs: aliveIDs, apps: [:])
     }
 
-    /// Drops closed windows and places new ones, the way Stage Manager does:
-    /// - A group whose last window closed goes away (the active one stays, so the stage has a home).
+    /// Drops closed windows and places new ones:
+    /// - A group whose last window closed goes away (the active one stays until it leaves the stage,
+    ///   so the stage has a home). A group named after an app that left takes the name of one still there.
     /// - A new window joins the stage when the stage already shows its app, or when it comes
     ///   from a background app (nothing jumps away from what the user is doing).
-    /// - A new window from the app the user is in (`frontApp`) joins the group that already holds
-    ///   that app, or a new group named after it (`names`). That group's id is returned: the caller
-    ///   switches to it, so opening an app gives it its own stage instead of piling onto this one.
-    /// Without `apps` every new window joins the stage.
+    /// - With `.ownStage`, a new window from the app the user is in (`frontApp`) joins the group that
+    ///   already holds that app, or a new group named after it (`names`). That group's id is returned:
+    ///   the caller switches to it. With `.currentStage` it joins the stage like any other.
+    /// `reconsider` are windows already on stage to place again, because their app turned out to be
+    /// the one the user is in. Without `apps` every new window joins the stage.
     @discardableResult
     public mutating func sync(liveWindowIDs: [UInt32], aliveIDs: Set<UInt32> = [], apps: [UInt32: String],
-                              names: [String: String] = [:], frontApp: String? = nil) -> UUID? {
+                              names: [String: String] = [:], frontApp: String? = nil,
+                              placement: NewAppPlacement = .ownStage, reconsider: Set<UInt32> = []) -> UUID? {
+        if active == nil { activeID = groups.first?.id }
         let live = Set(liveWindowIDs).union(aliveIDs)
-        var emptied = Set<UUID>()
         for i in groups.indices {
-            let before = groups[i].windowIDs.count
+            let closed = groups[i].windowIDs.filter { !live.contains($0) }
             groups[i].windowIDs.removeAll { !live.contains($0) }
-            if before > 0, groups[i].windowIDs.isEmpty { emptied.insert(groups[i].id) }
+            if !groups[i].windowIDs.isEmpty {
+                groups[i].emptied = nil
+                renameGroup(at: i, afterClosing: closed, apps: apps, names: names)
+            } else if !closed.isEmpty {
+                groups[i].emptied = true
+            }
         }
-        groups.removeAll { emptied.contains($0.id) && $0.id != activeID }
+        groups.removeAll { $0.emptied == true && $0.id != activeID }
+
+        // A stage that holds nothing else is already the window's own.
+        let again = reconsider.intersection(liveWindowIDs)
+        if let i = activeIndex, groups[i].windowIDs.contains(where: { !again.contains($0) }) {
+            groups[i].windowIDs.removeAll { again.contains($0) }
+        }
 
         let known = Set(groups.flatMap(\.windowIDs))
         let new = liveWindowIDs.filter { !known.contains($0) }
         guard !new.isEmpty else { return nil }
         if groups.isEmpty { addGroup(named: "Desk") }
         let target = activeIndex ?? 0
+        let stageWasEmpty = groups[target].windowIDs.isEmpty
+        let openedApp = placement == .ownStage ? frontApp : nil
         var onStage = Set(groups[target].windowIDs.compactMap { apps[$0] })
         var toStage: [UInt32] = []
         var activate: UUID?
-        for id in new {
-            guard let app = apps[id], app == frontApp, !onStage.contains(app) else {
-                toStage.append(id)
+        // Back to front, so inserting each at the front keeps their stacking order.
+        for id in new.reversed() {
+            guard let app = apps[id], app == openedApp, !onStage.contains(app) else {
+                toStage.insert(id, at: 0)
                 continue
             }
-            if let i = groups.firstIndex(where: { g in g.windowIDs.contains { apps[$0] == app } }) {
+            if let i = homeIndex(of: app, apps: apps, names: names) {
                 groups[i].windowIDs.insert(id, at: 0)
                 activate = groups[i].id
             } else if groups[target].windowIDs.isEmpty {
-                // An empty stage simply takes the app, and its name when its last window just closed.
                 groups[target].windowIDs.insert(id, at: 0)
-                if emptied.contains(groups[target].id) { groups[target].name = names[app] ?? groups[target].name }
                 onStage.insert(app)
             } else {
                 activate = addGroup(named: names[app] ?? app, windowIDs: [id]).id
             }
         }
         groups[target].windowIDs.insert(contentsOf: toStage, at: 0)
+        if let first = groups[target].windowIDs.first {
+            groups[target].emptied = nil
+            // A refilled stage takes its new app's name, unless the user named it.
+            let old = groups[target].name
+            if stageWasEmpty, Self.placeholderNames.contains(old) || names.values.contains(old),
+               let app = apps[first], let name = names[app] {
+                groups[target].name = name
+            }
+        }
         return activate == activeID ? nil : activate
+    }
+
+    /// The group that holds an app's windows. When several do, the one named after the app wins.
+    private func homeIndex(of app: String, apps: [UInt32: String], names: [String: String]) -> Int? {
+        let holders = groups.indices.filter { i in groups[i].windowIDs.contains { apps[$0] == app } }
+        return holders.first { groups[$0].name == names[app] } ?? holders.first
+    }
+
+    /// "Mail" with Mail's last window closed and Notes still in it becomes "Notes".
+    private mutating func renameGroup(at i: Int, afterClosing closed: [UInt32], apps: [UInt32: String], names: [String: String]) {
+        let current = groups[i].name
+        let remaining = groups[i].windowIDs.compactMap { apps[$0] }
+        let ownerLeft = closed.contains { id in
+            guard let app = apps[id] else { return false }
+            return names[app] == current && !remaining.contains(app)
+        }
+        if ownerLeft, let name = remaining.compactMap({ names[$0] }).first { groups[i].name = name }
     }
 
     /// Removes groups with no windows, except the one on stage. Used at launch, where an empty
@@ -162,13 +211,20 @@ public struct Desk: Codable, Sendable, Equatable {
         if let i = groups.firstIndex(where: { $0.id == id }) { groups[i].name = name }
     }
 
+    /// Removes a group; its windows join `target`, or the stage. When the group on stage is removed,
+    /// the group its windows join takes the stage, so they stay in front of the user.
+    /// The last group can't be removed: its windows would belong nowhere.
     public mutating func remove(_ id: UUID, mergingInto target: UUID? = nil) {
-        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
-        let ws = groups[i].windowIDs
-        groups.remove(at: i)
-        let destination = target ?? activeID ?? groups.first?.id
-        if let d = destination, let j = groups.firstIndex(where: { $0.id == d }) { groups[j].windowIDs += ws }
-        if activeID == id { activeID = groups.first?.id }
+        guard groups.count > 1, let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        let gone = groups.remove(at: i)
+        let destination = target ?? activeID
+        let j = groups.firstIndex { $0.id == destination } ?? 0
+        if activeID == id {
+            groups[j].windowIDs.insert(contentsOf: gone.windowIDs, at: 0)
+            activeID = groups[j].id
+        } else {
+            groups[j].windowIDs += gone.windowIDs
+        }
     }
 
     public mutating func reorder(from: Int, to: Int) {

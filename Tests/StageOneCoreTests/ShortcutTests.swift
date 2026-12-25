@@ -23,8 +23,10 @@ final class ShortcutTests: XCTestCase {
         let overrides = [LayoutShortcut.fill.rawValue: custom]
         XCTAssertEqual(LayoutShortcut.fill.shortcut(in: overrides), custom)
         XCTAssertEqual(LayoutShortcut.grid.shortcut(in: overrides), LayoutShortcut.grid.defaultShortcut)
-        XCTAssertEqual(LayoutShortcut.conflict(for: custom, except: .grid, overrides: overrides), .fill)
-        XCTAssertNil(LayoutShortcut.conflict(for: custom, except: .fill, overrides: overrides))
+        let plan = ShortcutPlan(overrides: overrides, groupKeys: .option, moveKeys: .controlOption)
+        XCTAssertEqual(plan.conflict(for: custom, except: .action(.grid)), .action(.fill))
+        XCTAssertNil(plan.conflict(for: custom, except: .action(.fill)))
+        XCTAssertEqual(plan.conflict(for: ShortcutPlan.saveScene, except: .action(.fill)), .saveScene)
     }
 
     func testNeedsAModifier() {

@@ -89,12 +89,13 @@ enum ParkedRestore {
         }
     }
 
-    /// CGWindowID first; then the same title within the same process.
+    /// The same CGWindowID. By title only when macOS won't give a window's id: ids don't change
+    /// while an app runs, so a different id is another window that happens to share the title.
     static func match(_ entry: Entry, in windows: [AXWindow], excluding used: Set<Int>) -> Int? {
         if let i = windows.indices.first(where: { !used.contains($0) && windows[$0].id == entry.id }) { return i }
         let title = entry.record.snapshot.title
         guard !title.isEmpty else { return nil }
-        return windows.indices.first(where: { !used.contains($0) && windows[$0].title == title })
+        return windows.indices.first(where: { !used.contains($0) && windows[$0].id == nil && windows[$0].title == title })
     }
 
     /// Size, position, size: apps clamp a size that doesn't fit at the old position.

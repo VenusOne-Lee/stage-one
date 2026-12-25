@@ -7,9 +7,23 @@ import StageOneCore
 public final class WindowMover {
     public static let shared = WindowMover()
 
-    /// Apps that answer AX slowly; animation falls back to a jump for them.
-    public private(set) var slowApps: Set<pid_t> = []
-    private var animations: [CGWindowID: Timer] = [:]
+    /// Apps that answered AX slowly jump instead of animating until this time.
+    private var jumpsUntil: [pid_t: CFAbsoluteTime] = [:]
+    private static let slowStep: TimeInterval = 0.03
+    private static let slowPause: TimeInterval = 30
+
+    private struct Motion {
+        let window: TrackedWindow
+        let from: CGPoint
+        let target: CGRect
+        let begin: CFAbsoluteTime
+        let duration: TimeInterval
+        let completion: (@MainActor @Sendable (CGRect) -> Void)?
+    }
+
+    private var motions: [CGWindowID: Motion] = [:]
+    private var ticker: Timer?
+
     /// Respect the Reduce Motion accessibility setting.
     public var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -22,19 +36,12 @@ public final class WindowMover {
     public func setFrame(_ window: TrackedWindow, _ rect: CGRect) -> CGRect {
         cancelAnimation(window.id)
         let target = constrained(rect, for: window)
-        let start = CFAbsoluteTimeGetCurrent()
-        // Turn off AXEnhancedUserInterface while moving: with it on (set by VoiceOver
-        // and some tools) apps animate every AX move, which breaks sequences.
-        let app = AXUIElementCreateApplication(window.pid)
-        let enhanced = AX.bool(app, "AXEnhancedUserInterface") ?? false
-        if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
-        defer { if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) } }
-
-        AX.setSize(window.element, target.size)
-        AX.setPosition(window.element, target.origin)
-        AX.setSize(window.element, target.size)
+        withoutAppAnimation(window.pid) {
+            AX.setSize(window.element, target.size)
+            AX.setPosition(window.element, target.origin)
+            AX.setSize(window.element, target.size)
+        }
         let got = AX.frame(window.element) ?? target
-        if CFAbsoluteTimeGetCurrent() - start > 0.05 { slowApps.insert(window.pid) }
         // Learn a minimum size when the app refused to go smaller.
         if got.width > target.width + 1 { window.learnedMinSize.width = got.width }
         if got.height > target.height + 1 { window.learnedMinSize.height = got.height }
@@ -42,72 +49,131 @@ public final class WindowMover {
         return got
     }
 
-    /// Moves without resizing.
-    @discardableResult
-    public func setPosition(_ window: TrackedWindow, _ p: CGPoint) -> CGRect {
+    /// Moves without resizing. The move event that follows reports where the window really went.
+    public func setPosition(_ window: TrackedWindow, _ p: CGPoint) {
         cancelAnimation(window.id)
-        AX.setPosition(window.element, p)
-        let got = AX.frame(window.element) ?? CGRect(origin: p, size: window.frame.size)
-        window.snapshot.frame = got
-        return got
+        withoutAppAnimation(window.pid) { AX.setPosition(window.element, p) }
+        window.snapshot.frame.origin = p
     }
 
-    /// Animated frame change: interpolated setFrame calls at 60fps over `duration`
-    /// with the prototype's cubic-bezier(.2,.8,.2,1) ease. Jumps for slow apps or Reduce Motion.
-    public func animate(_ window: TrackedWindow, to rect: CGRect, duration: TimeInterval = 0.42,
-                        delay: TimeInterval = 0, completion: (@MainActor @Sendable (CGRect) -> Void)? = nil) {
+    /// Glides to a frame with the prototype's cubic-bezier(.2,.8,.2,1) ease, then lands exactly.
+    /// Only the position is animated: resizing makes apps lay out their content again on every
+    /// step. Jumps for slow apps, Reduce Motion, and when only the size changes.
+    /// `start` places the window there first.
+    public func animate(_ window: TrackedWindow, to rect: CGRect, from start: CGPoint? = nil,
+                        duration: TimeInterval = 0.42, completion: (@MainActor @Sendable (CGRect) -> Void)? = nil) {
         cancelAnimation(window.id)
-        let from = window.liveFrame() ?? window.frame
-        if reduceMotion || slowApps.contains(window.pid) || duration <= 0 || from == rect {
+        let current = window.liveFrame() ?? window.frame
+        let from = start ?? current.origin
+        let target = Self.close(current.size, rect.size) ? rect : constrained(rect, for: window)
+        guard duration > 0, !Self.close(from, target.origin), canAnimate(window.pid) else {
             let got = setFrame(window, rect)
             completion?(got)
             return
         }
-        let target = constrained(rect, for: window)
-        let begin = CFAbsoluteTimeGetCurrent() + delay
-        let sizeChanges = abs(from.width - target.width) > 1 || abs(from.height - target.height) > 1
-        let id = window.id
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self, weak window] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                guard let window else { self.cancelAnimation(id); return }
-                let now = CFAbsoluteTimeGetCurrent()
-                if now < begin { return }
-                let p = min(1, (now - begin) / duration)
-                let e = Ease.stage(p)
-                let f = CGRect(x: from.minX + (target.minX - from.minX) * e,
-                               y: from.minY + (target.minY - from.minY) * e,
-                               width: from.width + (target.width - from.width) * e,
-                               height: from.height + (target.height - from.height) * e)
-                let stepStart = CFAbsoluteTimeGetCurrent()
-                if sizeChanges { AX.setSize(window.element, f.size) }
-                AX.setPosition(window.element, f.origin)
-                if CFAbsoluteTimeGetCurrent() - stepStart > 0.05 {
-                    // App can't keep up: finish with a jump.
-                    self.slowApps.insert(window.pid)
-                    self.cancelAnimation(id)
-                    completion?(self.setFrame(window, target))
-                    return
-                }
-                if p >= 1 {
-                    self.cancelAnimation(id)
-                    completion?(self.setFrame(window, target))
-                }
-            }
+        let began = CFAbsoluteTimeGetCurrent()
+        if let start { AX.setPosition(window.element, start) }
+        // Shrink before the glide and grow on landing, so the window never sticks out meanwhile.
+        let small = CGSize(width: min(current.width, target.width), height: min(current.height, target.height))
+        if !Self.close(small, current.size) { AX.setSize(window.element, small) }
+        motions[window.id] = Motion(window: window, from: from, target: target, begin: CFAbsoluteTimeGetCurrent(),
+                                    duration: duration, completion: completion)
+        if CFAbsoluteTimeGetCurrent() - began > Self.slowStep * 2 {
+            jump(window.id)
+            return
         }
-        animations[window.id] = timer
+        guard ticker == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.step() }
+        }
+        ticker = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
     public func cancelAnimation(_ id: CGWindowID) {
-        animations.removeValue(forKey: id)?.invalidate()
+        motions[id] = nil
+        stopIfIdle()
     }
 
-    public var isAnimating: Bool { !animations.isEmpty }
+    /// Lands every window that is still moving.
+    public func finishAll() {
+        for id in Array(motions.keys) { land(id) }
+    }
+
+    /// Where a window that is still moving will end up.
+    public func destination(of id: CGWindowID) -> CGRect? { motions[id]?.target }
+
+    public var isAnimating: Bool { !motions.isEmpty }
+
+    /// One timer moves every window, so a group stays together.
+    private func step() {
+        for (id, m) in motions where motions[id] != nil {
+            let now = CFAbsoluteTimeGetCurrent()
+            let p = (now - m.begin) / m.duration
+            if p >= 1 {
+                land(id)
+                continue
+            }
+            let e = Ease.stage(p)
+            AX.setPosition(m.window.element, CGPoint(x: (m.from.x + (m.target.minX - m.from.x) * e).rounded(),
+                                                     y: (m.from.y + (m.target.minY - m.from.y) * e).rounded()))
+            if CFAbsoluteTimeGetCurrent() - now > Self.slowStep { jump(id) }
+        }
+    }
+
+    /// The app can't keep up: land now, and don't animate it for a while.
+    private func jump(_ id: CGWindowID) {
+        if let pid = motions[id]?.window.pid { jumpsUntil[pid] = CFAbsoluteTimeGetCurrent() + Self.slowPause }
+        land(id)
+    }
+
+    private func land(_ id: CGWindowID) {
+        guard let m = motions.removeValue(forKey: id) else { return }
+        stopIfIdle()
+        AX.setPosition(m.window.element, m.target.origin)
+        var got = AX.frame(m.window.element) ?? m.target
+        if Self.close(got.origin, m.target.origin), Self.close(got.size, m.target.size) {
+            m.window.snapshot.frame = got
+        } else {
+            got = setFrame(m.window, m.target)
+        }
+        m.completion?(got)
+    }
+
+    private func stopIfIdle() {
+        guard motions.isEmpty else { return }
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    private func canAnimate(_ pid: pid_t) -> Bool {
+        !reduceMotion && (jumpsUntil[pid] ?? 0) < CFAbsoluteTimeGetCurrent() && !Self.animatesItself(pid)
+    }
+
+    /// With AXEnhancedUserInterface on (set by VoiceOver and some tools) apps animate every AX
+    /// move, which breaks sequences.
+    private static func animatesItself(_ pid: pid_t) -> Bool {
+        AX.bool(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface") ?? false
+    }
+
+    private func withoutAppAnimation(_ pid: pid_t, _ move: () -> Void) {
+        let enhanced = Self.animatesItself(pid)
+        let app = AXUIElementCreateApplication(pid)
+        if enhanced { AX.setBool(app, "AXEnhancedUserInterface", false) }
+        move()
+        if enhanced { AX.setBool(app, "AXEnhancedUserInterface", true) }
+    }
+
+    private static func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 }
+    private static func close(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
 
     /// Respects the minimum size we learned and, when the app exposes one, its maximum.
     func constrained(_ rect: CGRect, for window: TrackedWindow) -> CGRect {
         var r = rect
+        // A window that is smaller now shows that the learned minimum was wrong: some apps
+        // apply a resize late, so the size read right after it was still the old one.
+        if window.frame.width < window.learnedMinSize.width { window.learnedMinSize.width = 0 }
+        if window.frame.height < window.learnedMinSize.height { window.learnedMinSize.height = 0 }
         r.size.width = max(r.width, window.learnedMinSize.width)
         r.size.height = max(r.height, window.learnedMinSize.height)
         if let max = AX.size(window.element, "AXMaxSize") {

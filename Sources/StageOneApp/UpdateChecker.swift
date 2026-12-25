@@ -34,7 +34,7 @@ final class UpdateChecker: NSObject {
     /// Safe to call more than once.
     func start() {
         guard controller == nil, isSparkleConfigured else { return }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
     }
 
     /// Whether a "Check for Updates…" item should be enabled.
@@ -52,5 +52,12 @@ final class UpdateChecker: NSObject {
         } else {
             NSWorkspace.shared.open(Self.releasesURL)
         }
+    }
+}
+
+extension UpdateChecker: SPUUpdaterDelegate {
+    /// Sparkle calls this on the main thread just before it quits the app to install an update.
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { Lifecycle.updating = true }
     }
 }

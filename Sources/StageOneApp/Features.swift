@@ -24,12 +24,12 @@ enum Features {
         MeetingMode.shared.install()
         StageshotService.shared.install()
         DisplayWatcher.install()
-        CommandServer.shared.start()
         URLHandler.shared.install()
         LaneGuardService.shared.sweep(animated: false)
     }
 
     static func stop() {
+        SessionAutosave.uninstall()  // first: it saves the desk as it is now
         GroupHotKeys.shared.uninstall()
         LayoutHotKeys.shared.uninstall()
         DragToGroup.shared.uninstall()
@@ -38,7 +38,6 @@ enum Features {
         LayoutService.uninstall()
         SnapService.shared.uninstall()
         SaveSceneHotKey.uninstall()
-        CommandServer.shared.stop()
         StripAutoHide.shared.uninstall()
         RewindStore.shared.uninstall()
         RuleService.shared.uninstall()

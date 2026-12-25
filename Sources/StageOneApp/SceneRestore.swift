@@ -18,15 +18,22 @@ enum SceneRestore {
     private static var undoScene: StageScene?
     private static var undoExpiry: Date?
 
-    /// When the last restore started; new-window placement (SO-043) holds off for a while
-    /// after it, because relaunched apps' windows are being placed by the scene.
+    /// When a restore last placed or expected a window; new-window placement (SO-043) holds
+    /// off for a while after it, because the restore decides where windows go.
     private(set) static var lastRestoreAt: Date?
+
+    static func noteRestoring() { lastRestoreAt = Date() }
 
     @discardableResult
     static func restore(_ scene: StageScene, undoable: Bool = true, relaunch: Bool = true, quiet: Bool = false,
                         setsCurrent: Bool = true) -> Outcome {
-        lastRestoreAt = Date()
         let c = StageController.shared
+        guard c.isRunning else {
+            Toast.shared.show("Stage One is paused", detail: "Resume it to restore “\(scene.name)”.")
+            return Outcome(placed: 0, missing: [])
+        }
+        noteRestoring()
+        SessionRestore.shared.cancel()
         if undoable {
             undoScene = Scenes.capture(name: "Before restoring \(scene.name)")
             undoExpiry = Date().addingTimeInterval(30)
@@ -55,14 +62,24 @@ enum SceneRestore {
     }
 
     static func undo() {
-        guard let s = undoScene, let exp = undoExpiry, exp > Date() else { return }
+        guard let s = undoScene, let exp = undoExpiry, exp > Date(), StageController.shared.isRunning else { return }
         undoScene = nil
+        SessionRestore.shared.cancel()
         apply(s)
         Toast.shared.show("Put the desk back", duration: 2)
     }
 
     /// Windows the last `apply` moved off a display that isn't connected (SO-056).
     private(set) static var folded = 0
+
+    /// The scene's groups, still without windows.
+    static func groups(for scene: StageScene) -> [StageGroup] {
+        scene.groups.map { g in
+            // A group pinned to a display that isn't connected folds onto the others.
+            let pinned = g.display.flatMap { Displays.screen(withID: $0) == nil ? nil : $0 }
+            return StageGroup(name: g.name, color: g.color, layout: g.layout, displayID: pinned)
+        }
+    }
 
     /// Core of restore; returns windows that couldn't be matched.
     @discardableResult
@@ -73,16 +90,7 @@ enum SceneRestore {
         let live = c.inventory.windows.map(\.snapshot)
         let result = IdentityMatcher.match(saved: flat.map(\.window), live: live)
 
-        var desk = Desk()
-        var groupIDs: [UUID] = []
-        for g in scene.groups {
-            // A group pinned to a display that isn't connected folds onto the others.
-            let pinned = g.display.flatMap { Displays.screen(withID: $0) == nil ? nil : $0 }
-            var group = StageGroup(name: g.name, color: g.color, layout: g.layout, displayID: pinned)
-            group.windowIDs = []
-            desk.groups.append(group)
-            groupIDs.append(group.id)
-        }
+        var desk = Desk(groups: groups(for: scene))
         var targetFrame: [CGWindowID: CGRect] = [:]
         for m in result.matches {
             let (gi, w) = flat[m.savedIndex]
@@ -140,36 +148,110 @@ enum SceneRestore {
     }
 }
 
-/// "Never lose a desk": the desk autosaves, and after a restart (when every saved window
-/// id is gone) the last session is restored by identity without relaunching apps.
+/// "Never lose a desk": the desk autosaves, and after a login (when every saved window id is
+/// gone) `SessionRestore` brings the last session back by identity.
 @MainActor
 enum SessionAutosave {
     static var file: URL { IPC.supportDirectory.appendingPathComponent("last-session.stagescene") }
-    private static var pending: DispatchWorkItem?
-    private static var installed = false
+    /// The session as it was when this run of Stage One first saved over it.
+    static var previousFile: URL { IPC.supportDirectory.appendingPathComponent("last-session.previous.stagescene") }
+
+    private static var pending: (work: DispatchWorkItem, due: TimeInterval)?
+    private static var hold = AutosaveHold()
+    private static var lastWritten: StageScene?
+    private static var powerOffToken: NSObjectProtocol?
+    private static var hooked = false
 
     static func install() {
-        guard !installed else { return }
-        installed = true
-        StageController.shared.onDeskChange.append { SessionAutosave.schedule() }
-    }
-
-    static func schedule() {
-        pending?.cancel()
-        let work = DispatchWorkItem { MainActor.assumeIsolated { SessionAutosave.saveNow() } }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
-    }
-
-    static func saveNow() {
+        if powerOffToken == nil {
+            powerOffToken = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { SessionAutosave.powerOff() }
+            }
+        }
+        guard !hooked else { return }
+        hooked = true
         let c = StageController.shared
-        guard c.isRunning, !c.inventory.windows.isEmpty else { return }
-        let scene = Scenes.capture(name: "Last session")
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? scene.encoded().write(to: file, options: .atomic)
+        c.onDeskChange.append { SessionAutosave.schedule() }
+        c.onWindowEvent.append { e in
+            switch e {
+            case .moved(let id), .resized(let id):
+                SessionRestore.shared.moved(id)
+                SessionAutosave.schedule()
+            case .titleChanged:
+                SessionAutosave.schedule(after: 30)
+            case .appLaunched(let pid):
+                SessionRestore.shared.appLaunched(pid)
+            case .appTerminated:
+                hold.appQuit(now: SessionRestore.uptime)
+            default:
+                break
+            }
+        }
     }
 
-    static func lastSession() -> StageScene? {
-        (try? Data(contentsOf: file)).flatMap { try? StageScene.decode($0) }
+    /// Quit or pause: saves what's still waiting to be saved. Call before windows are unparked.
+    static func uninstall() {
+        if pending != nil, hold.remaining(now: SessionRestore.uptime) == 0 { saveNow() }
+        pending?.work.cancel()
+        pending = nil
+        SessionRestore.shared.suspend()
+        if let t = powerOffToken { NSWorkspace.shared.notificationCenter.removeObserver(t) }
+        powerOffToken = nil
+    }
+
+    /// Saves within `delay` seconds. Later calls don't push it back, so steady activity
+    /// can't keep the desk from being saved.
+    static func schedule(after delay: TimeInterval = 2) {
+        let due = SessionRestore.uptime + delay
+        if let p = pending, p.due <= due { return }
+        pending?.work.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { SessionAutosave.fire() } }
+        pending = (work, due)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private static func fire() {
+        pending = nil
+        let wait = hold.remaining(now: SessionRestore.uptime)
+        if wait > 0 { schedule(after: wait) } else if StageController.shared.isSwitching { schedule(after: 1) } else { saveNow() }
+    }
+
+    /// Log out, restart or shut down: save now, then leave the file alone while apps close.
+    private static func powerOff() {
+        let now = SessionRestore.uptime
+        if hold.remaining(now: now) == 0 { saveNow() }
+        hold.powerOff(now: now)
+    }
+
+    private static func saveNow() {
+        let c = StageController.shared
+        // Mid-switch frames are not where windows live; the last save stands.
+        guard c.isRunning, !c.isSwitching, !SessionRestore.shared.isRestoringLastSession else { return }
+        var scene = Scenes.capture(name: "Last session")
+        guard scene.windowCount > 0 else { return }
+        if let last = lastWritten {
+            let savedAt = scene.savedAt
+            scene.savedAt = last.savedAt
+            if scene == last { return }
+            scene.savedAt = savedAt
+        }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if lastWritten == nil, read(file) != nil { try Data(contentsOf: file).write(to: previousFile, options: .atomic) }
+            try scene.encoded().write(to: file, options: .atomic)
+            lastWritten = scene
+        } catch {
+            NSLog("Stage One: could not save the session: \(error)")
+        }
+    }
+
+    /// The last session, or the one before it if the file is damaged.
+    static func lastSession() -> StageScene? { read(file) ?? read(previousFile) }
+
+    private static func read(_ url: URL) -> StageScene? {
+        guard let data = try? Data(contentsOf: url), let scene = try? StageScene.decode(data),
+              scene.windowCount > 0 else { return nil }
+        return scene
     }
 }
