@@ -155,6 +155,7 @@ final class StageshotService {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([item])
+        PasteShelfService.shared.skipOwnCopy()
     }
 
     static func write(_ image: CGImage, to url: URL, type: UTType) -> Bool {

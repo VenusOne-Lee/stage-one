@@ -454,6 +454,26 @@ private struct ShortcutsPane: View {
                     }
                 Note(text: "Copies every window on stage, its text and a picture, ready to paste into an AI chat. Private windows are left out.")
             }
+            StageCard {
+                HStack {
+                    Text("Paste shelf").font(.system(size: 13.5))
+                    Spacer()
+                    ShortcutRecorder(action: .pasteShelf, prefs: prefs)
+                }
+                Toggle("Keep what I copy on each stage", isOn: $prefs.pasteShelf)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 13))
+                    .onChange(of: prefs.pasteShelf) { _, _ in
+                        // Turning it off forgets every clip, also while paused.
+                        guard StageController.shared.isRunning || !prefs.pasteShelf else { return }
+                        PasteShelfService.shared.install()
+                        LayoutHotKeys.refresh()
+                    }
+                Note(text: "Shows the last 20 things you copied on this stage, with where they came from. They stay in memory for up to 24 hours and are gone when Stage One quits. Passwords and private windows are skipped. While this is on, ⌥⌘V no longer moves files in Finder.")
+                if prefs.pasteShelf, PasteShelfService.access != .allowed {
+                    Note(text: "macOS is blocking the shelf. Allow Stage One in System Settings › Privacy & Security › Paste from Other Apps.")
+                }
+            }
         }
         // Other apps may have taken or given back keys since the last look.
         .onAppear { LayoutHotKeys.refresh() }

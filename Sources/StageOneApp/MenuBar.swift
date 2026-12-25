@@ -58,6 +58,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(item("Command bar  \(LayoutShortcut.commandBar.shortcut(in: prefs.layoutShortcuts).display)", #selector(commandBar)))
         // SO-141.
         menu.addItem(item("Copy stage for AI  \(LayoutShortcut.stageshot.shortcut(in: prefs.layoutShortcuts).display)", #selector(stageshot), enabled: live))
+        // SO-145.
+        let shelfKey = prefs.pasteShelf ? "  \(LayoutShortcut.pasteShelf.shortcut(in: prefs.layoutShortcuts).display)" : "…"
+        menu.addItem(item("Paste shelf\(shelfKey)", #selector(pasteShelf), enabled: live))
         // SO-110.
         let meeting = item("Meeting mode  \(LayoutShortcut.meetingMode.shortcut(in: prefs.layoutShortcuts).display)", #selector(toggleMeeting), enabled: live)
         meeting.state = MeetingMode.shared.on ? .on : .off
@@ -122,6 +125,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func tidyByApp() { StageController.shared.tidy() }
     @objc private func commandBar() { Panels.shared.show(.commandBar) }
     @objc private func toggleMeeting() { MeetingMode.shared.toggle() }
+    @objc private func pasteShelf() { PasteShelfService.shared.show() }
     @objc private func stageshot() { Task { await StageshotService.shared.copyStage() } }
     @objc private func sendFeedback() { FeedbackService.send() }
     @objc private func openGitHub() {

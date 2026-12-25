@@ -374,7 +374,7 @@ Acceptance:
 - [ ] When an app exposes no text, on-device Vision OCR reads its picture, on demand only.
 ### SO-145 · Paste shelf per stage · P2 · M
 Acceptance:
-- [ ] ⌥⌘V shows the last 20 clips copied while this stage was on, with their source; clips older than 24 hours are dropped.
+- [x] ⌥⌘V shows the last 20 clips copied while this stage was on, with their source; clips older than 24 hours are dropped.
 ### SO-146 · Paste with source and as table · P2 · S
 Acceptance:
 - [ ] Paste plain, with a source link, as a Markdown table from a picture, or the latest stageshot.
