@@ -52,6 +52,6 @@ final class LayoutHotKeys {
         case .rightHalf: zone = .rightHalf
         default: zone = .fill
         }
-        c.mover.animate(w, to: zone.frame(in: area), duration: 0.3)
+        SnapService.shared.snap(w, to: zone, in: area, from: w.frame.size)
     }
 }
