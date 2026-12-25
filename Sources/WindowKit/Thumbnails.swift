@@ -50,7 +50,13 @@ public final class Thumbnails: ObservableObject {
         }
     }
 
-    struct Captured: @unchecked Sendable { var images: [CGWindowID: CGImage] = [:] }
+    public struct Captured: @unchecked Sendable { public var images: [CGWindowID: CGImage] = [:] }
+
+    /// SO-141: full-size pictures for Stageshot, about `pixelWidth` pixels wide. Empty without Screen Recording.
+    public nonisolated static func capture(ids: [CGWindowID], pixelWidth: CGFloat = 1280) async -> Captured {
+        guard !ids.isEmpty, CGPreflightScreenCaptureAccess() else { return Captured() }
+        return await grab(ids: ids, width: pixelWidth / 2)
+    }
 
     nonisolated static func grab(ids: [CGWindowID], width: CGFloat) async -> Captured {
         var out = Captured()

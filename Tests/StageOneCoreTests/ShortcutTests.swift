@@ -12,6 +12,8 @@ final class ShortcutTests: XCTestCase {
         XCTAssertFalse(LayoutShortcut.layouts.contains(.commandBar))
         XCTAssertFalse(LayoutShortcut.layouts.contains(.meetingMode))
         XCTAssertEqual(LayoutShortcut.meetingMode.defaultShortcut.display, "⌃⌥M")
+        XCTAssertFalse(LayoutShortcut.layouts.contains(.stageshot))
+        XCTAssertEqual(LayoutShortcut.stageshot.defaultShortcut.display, "⌃⌥S")
         XCTAssertEqual(Set(LayoutShortcut.allCases.map { $0.defaultShortcut }).count, LayoutShortcut.allCases.count)
         XCTAssertEqual(Shortcut(keyCode: 1, modifiers: Shortcut.command | Shortcut.shift).display, "⇧⌘S")
     }
