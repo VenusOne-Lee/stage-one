@@ -100,6 +100,8 @@ extension Desk {
         }
         gather(joining, into: id, apps: apps)
         remember(chosen, in: id, apps: apps)
+        // In the order they were picked, which is also the order of the tile's icons.
+        if chosen.count > 1, let i = groups.firstIndex(where: { $0.id == id }) { groups[i].apps = Self.ordered(chosen) }
         dropEmptied()
         if !title.isEmpty { rename(id, to: title) }
         return id
