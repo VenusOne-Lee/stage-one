@@ -38,7 +38,7 @@ final class LaneGuardService {
 
     func check(_ id: CGWindowID) {
         let c = StageController.shared
-        guard Preferences.shared.overlapMode == .reserve, !c.isSwitching, !c.parking.isParked(id),
+        guard Preferences.shared.overlapMode == .reserve, !DisplayWatcher.settling, !c.isSwitching, !c.parking.isParked(id),
               let w = c.inventory[id] else { return }
         if NSEvent.pressedMouseButtons & 1 != 0 {
             pending.insert(id)

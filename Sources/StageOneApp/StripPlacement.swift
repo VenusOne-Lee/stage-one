@@ -11,7 +11,6 @@ final class StripPlacement {
     static let shared = StripPlacement()
     private var bag: Set<AnyCancellable> = []
     private var dockTimer: Timer?
-    private var lastDock: (ScreenEdge, CGRect)?
     /// Called after the placement changed, with the usable areas before and after (per display).
     var onPlacementChange: [([String: CGRect], [String: CGRect]) -> Void] = []
     private var lastUsable: [String: CGRect] = [:]
@@ -26,12 +25,19 @@ final class StripPlacement {
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { _ in Self.later { StripPlacement.shared.changed() } }
             .store(in: &bag)
-        // The Dock's orientation and auto-hide don't always post screen-parameter changes;
-        // a cheap poll of the visible frame catches them.
-        dockTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+        // The Dock says when its settings change; the usable area follows a moment later.
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.dock.prefchanged"))
+            .sink { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    MainActor.assumeIsolated { StripPlacement.shared.checkDock() }
+                }
+            }
+            .store(in: &bag)
+        // Neither notification is guaranteed when the Dock resizes, so a slow poll backs them up.
+        dockTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             MainActor.assumeIsolated { StripPlacement.shared.checkDock() }
         }
-        dockTimer?.tolerance = 1
+        dockTimer?.tolerance = 2
     }
 
     func uninstall() {
@@ -46,23 +52,34 @@ final class StripPlacement {
     }
 
     private func checkDock() {
-        guard let screen = NSScreen.screens.first else { return }
-        let now = (Displays.dockEdge, Displays.visibleFrame(of: screen))
-        if let last = lastDock, last.0 == now.0, last.1 == now.1 { return }
-        let first = lastDock == nil
-        lastDock = now
-        if !first { changed() }
+        guard !bag.isEmpty, !DisplayWatcher.settling, Self.usableAreas() != lastUsable else { return }
+        changed()
     }
 
     func changed() {
         StripManager.shared.layout()
+        // When the displays themselves changed, DisplayWatcher places the windows once they settle.
+        // Reflowing here too would move everything twice, from frames macOS just scrambled.
+        guard !DisplayWatcher.displaysChanging() else { return }
         let new = Self.usableAreas()
         let old = lastUsable
+        guard !new.isEmpty, old != new else { return }
         lastUsable = new
-        if old != new { onPlacementChange.forEach { $0(old, new) } }
+        onPlacementChange.forEach { $0(old, new) }
+        DisplayWatcher.areasChanged()
     }
 
-    static func usableAreas() -> [String: CGRect] {
-        Dictionary(ScreenLayouts.all().map { ($0.displayID, $0.usableFrame) }, uniquingKeysWith: { a, _ in a })
+    /// The displays settled and DisplayWatcher has placed the windows for `usable`.
+    func displaysSettled(_ usable: [String: CGRect]) {
+        lastUsable = usable
+        StripManager.shared.layout()
+    }
+
+    static func usableAreas() -> [String: CGRect] { currentSetup().usableAreas }
+
+    static func currentSetup() -> DisplaySetup {
+        DisplaySetup(displays: ScreenLayouts.all().map {
+            DisplaySetup.Display(id: $0.displayID, frame: $0.frame, usable: $0.usableFrame)
+        })
     }
 }
