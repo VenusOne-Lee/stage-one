@@ -4,7 +4,8 @@ import WindowKit
 
 /// SO-035: when the strip edge, Dock side, mode or size changes, every window's frame is
 /// remapped proportionally from the old usable area to the new one, then clamped.
-/// Parked windows get their return frame remapped too.
+/// Parked windows get their return frame remapped too. Display changes don't come here:
+/// DisplayWatcher handles those.
 @MainActor
 enum ReflowService {
     private static var installed = false
