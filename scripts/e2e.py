@@ -543,6 +543,97 @@ class Suite:
         self.switch(group)
         return "“%s” joined “%s” and follows it on and off stage" % (new["title"], group)
 
+    def read_context(self, *args):
+        """`stage context` as (card, seconds taken)."""
+        begin = time.monotonic()
+        out = self.command("context", *args, "--json", timeout=25)
+        return json.loads(out)["context"], time.monotonic() - begin
+
+    def reads_a_stage(self):
+        """SO-140 to SO-142: text and pictures, from windows that are parked."""
+        self.reset("E2E Beta")
+        group = "E2E Alpha"
+        card, took = self.read_context(group, "--copy")
+        bad = []
+        titles = sorted(w.title for w in self.groups[group])
+        got = sorted(w["title"] for w in card["windows"])
+        if got != titles:
+            bad.append("expected windows %s, actual %s" % (titles, got))
+        for w in card["windows"]:
+            if w["title"] not in (w.get("text") or ""):
+                bad.append("%s: expected its label in the text, actual %r" % (w["title"], w.get("text")))
+            path = w.get("imagePath")
+            if not path or not os.path.exists(path):
+                bad.append("%s: expected a picture, actual %s" % (w["title"], path or "none"))
+                continue
+            _, size, _ = self.mac.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path])
+            numbers = [int(t) for t in size.split() if t.isdigit()]
+            if len(numbers) != 2 or min(numbers) < 200:
+                bad.append("%s: expected a readable picture, actual %s" % (w["title"], size))
+        _, pasted, _ = self.mac.run(["pbpaste"])
+        if "## Stage: %s" % group not in pasted:
+            bad.append("expected the card on the clipboard, actual %r" % pasted[:80])
+        _, kinds, err = self.mac.run(["osascript", "-e", "clipboard info"])
+        if "PNG" not in kinds:
+            bad.append("expected a picture on the clipboard, actual %s" % (kinds or err))
+        if took > 3:
+            bad.append("expected an answer within 3s, actual %.2fs" % took)
+        left = self.problems(self.groups["E2E Beta"], self.others("E2E Beta"))
+        if left:
+            bad.append("reading moved windows: %s" % "; ".join(left))
+        if bad:
+            raise Failed(" | ".join(bad))
+        return "text and pictures of %d parked windows in %.2fs, and on the clipboard" % (len(titles), took)
+
+    def private_stays_private(self):
+        """The window titled Gamma 2 is on the private list (set in e2e.sh)."""
+        self.reset("E2E Gamma")
+        card, _ = self.read_context()
+        if [w["title"] for w in card["windows"]] != ["Gamma 1"] or card["privateLeftOut"] != 1:
+            raise Failed("expected only Gamma 1 and one left out, actual %s and %s" % (
+                [w["title"] for w in card["windows"]], card["privateLeftOut"]))
+        if "Gamma 2" in json.dumps(card):
+            raise Failed("expected no trace of the private window, actual it is in the card")
+        hits = json.loads(self.command("find", "Gamma 2", "--json", timeout=25))["hits"]
+        if hits:
+            raise Failed("expected find to skip the private window, actual %s" % hits)
+        return "left out of the card and of find"
+
+    def find_text(self):
+        self.reset("E2E Gamma")
+        query, group = ("end-to-END test", "TextEdit") if "TextEdit" in self.groups else ("beta 1", "E2E Beta")
+        begin = time.monotonic()
+        hits = json.loads(self.command("find", query, "--json", timeout=25))["hits"]
+        took = time.monotonic() - begin
+        if [h["group"] for h in hits] != [group]:
+            raise Failed("expected one match in “%s”, actual %s" % (group, hits))
+        return "found in a parked window in %.2fs: %s" % (took, hits[0]["snippet"])
+
+    def frozen_app_context(self):
+        self.reset("E2E Gamma")
+        pid = self.helper_pid["Beta"]
+        self.mac.kill(pid, signal.SIGSTOP)
+        try:
+            card, took = self.read_context("E2E Beta")
+        finally:
+            self.mac.kill(pid, signal.SIGCONT)
+        if len(card["windows"]) != 1 or took > 4:
+            raise Failed("expected one window within 4s, actual %d in %.2fs" % (len(card["windows"]), took))
+        return "answered in %.2fs" % took
+
+    def agent_reads(self):
+        self.reset("E2E Beta")
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_stage_context"}}
+        p = subprocess.run([self.mac.cli, "mcp"], input=json.dumps(call) + "\n", capture_output=True, text=True, timeout=30)
+        try:
+            result = json.loads(p.stdout)["result"]
+        except (ValueError, KeyError):
+            raise Failed("expected a reply, actual %r %r" % (p.stdout[:200], p.stderr[:200]))
+        kinds = [c["type"] for c in result["content"]]
+        if result["isError"] or kinds != ["text", "image"] or "Beta 1" not in result["content"][0]["text"]:
+            raise Failed("expected Beta 1 as text and a picture, actual %s: %s" % (kinds, result["content"][0].get("text", "")[:200]))
+        return "an agent gets the text and picture of the stage"
+
     def pause_restores(self):
         self.reset("E2E Beta")
         parked = sum(self.is_parked(f) for f in self.frames().values() if f)
@@ -655,6 +746,11 @@ class Suite:
             ("no window sits in the strip lane", self.strip_lane),
             ("a frozen app doesn't stall switching", self.hung_app),
             ("a new window lands in its app's group", self.new_window),
+            ("a stage's text and pictures can be read", self.reads_a_stage),
+            ("private windows are never read", self.private_stays_private),
+            ("find sees text in parked windows", self.find_text),
+            ("a frozen app doesn't stall reading", self.frozen_app_context),
+            ("an agent can read a stage", self.agent_reads),
             ("pause restores all windows", self.pause_restores),
             ("resume works", self.resume_works),
             ("restoring a scene regroups windows", self.scene_regroups),
