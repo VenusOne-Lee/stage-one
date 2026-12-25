@@ -143,11 +143,7 @@ struct GroupTile: View {
             if NSEvent.modifierFlags.contains(.option) { controller.addToStage(group.id) } else { controller.switchTo(group.id) }
         }
         .contextMenu { GroupMenu(group: group, controller: controller, rename: { draft = group.name; renaming = true }) }
-        .onDrag {
-            model.reordering = group.id
-            return NSItemProvider(object: group.id.uuidString as NSString)
-        }
-        .onDrop(of: [.text], delegate: ReorderDrop(target: group.id, model: model, controller: controller))
+        .tileDragAndDrop(group, model: model, controller: controller)
         .help("\(group.name) · ⌥-click to add to the stage")
     }
 
@@ -277,6 +273,7 @@ struct CompactTile: View {
             if NSEvent.modifierFlags.contains(.option) { controller.addToStage(group.id) } else { controller.switchTo(group.id) }
         }
         .contextMenu { GroupMenu(group: group, controller: controller, rename: {}) }
+        .tileDragAndDrop(group, model: model, controller: controller)
         .help("\(group.name) · ⌥-click to add to the stage")
     }
 }

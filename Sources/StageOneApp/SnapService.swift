@@ -4,68 +4,67 @@ import StageOneCore
 import WindowKit
 
 /// SO-041: dragging a window to the left or right edge of the usable area shows an orange
-/// ghost and snaps to that half on release; the top edge fills the area.
+/// ghost and snaps to that half on release; the top edge fills the area. `DragToGroup` decides
+/// when; this draws the ghost, moves the window and remembers the size it had before.
 @MainActor
 final class SnapService {
     static let shared = SnapService()
-    private var installed = false
-    private var monitors: [Any] = []
-    private var dragging: CGWindowID?
-    private var zone: (SnapZone, CGRect)?
+    private(set) var enabled = false
+    /// The zone a drop would snap to now.
+    private(set) var offered: (zone: SnapZone, area: CGRect)?
+    private var offeredFrame: CGRect?
+    private var memory = SnapMemory()
     private var ghost: NSPanel?
 
-    func install() {
-        guard !installed else { return }
-        installed = true
-        StageController.shared.onWindowEvent.append { e in
-            if case .moved(let id) = e { SnapService.shared.moved(id) }
-        }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged, handler: { _ in
-            MainActor.assumeIsolated { SnapService.shared.update() }
-        }) { monitors.append(m) }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp, handler: { _ in
-            MainActor.assumeIsolated { SnapService.shared.release() }
-        }) { monitors.append(m) }
-    }
+    func install() { enabled = true }
 
     func uninstall() {
-        monitors.forEach { NSEvent.removeMonitor($0) }
-        monitors.removeAll()
-        installed = false
-        hideGhost()
+        enabled = false
+        withdraw()
     }
 
-    private func moved(_ id: CGWindowID) {
-        let c = StageController.shared
-        guard NSEvent.pressedMouseButtons & 1 != 0, !c.isSwitching, !c.parking.isParked(id) else { return }
-        dragging = id
+    func offer(_ zone: SnapZone, in area: CGRect, for w: TrackedWindow) {
+        let frame = zone.frame(in: area, minSize: w.learnedMinSize)
+        if frame != offeredFrame { showGhost(frame) }
+        offered = (zone, area)
+        offeredFrame = frame
     }
 
-    private func update() {
-        guard dragging != nil else { return }
-        if DragToGroup.shared.isHoveringStrip { hideGhost(); return }
-        let p = NSEvent.mouseLocation
-        let point = CGPoint(x: p.x, y: Displays.primaryHeight - p.y)
-        guard let layout = ScreenLayouts.layout(containing: CGRect(origin: point, size: CGSize(width: 1, height: 1))) else { return }
-        let usable = layout.usableFrame
-        if let z = SnapZone.zone(for: point, in: usable) {
-            let f = z.frame(in: usable)
-            if zone?.1 != f { showGhost(f) }
-            zone = (z, f)
-        } else if zone != nil {
-            zone = nil
-            hideGhost()
+    func withdraw() {
+        guard offered != nil else { return }
+        offered = nil
+        offeredFrame = nil
+        ghost?.orderOut(nil)
+    }
+
+    /// `size` is the size to give back when the window is dragged away again.
+    func snap(_ w: TrackedWindow, to zone: SnapZone, in area: CGRect, from size: CGSize, afterDrag: Bool = false) {
+        let frame = zone.frame(in: area, minSize: w.learnedMinSize)
+        memory.keepOnly(StageController.shared.inventory.aliveIDs)
+        memory.snapped(w.id, from: size, to: frame.size)
+        let id = w.id
+        // After a drag, let the app finish its own part first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (afterDrag ? 0.05 : 0)) {
+            MainActor.assumeIsolated {
+                let c = StageController.shared
+                guard let w = c.inventory[id], !c.parking.isParked(id) else { return }
+                c.mover.animate(w, to: frame, duration: 0.25) { got in
+                    SnapService.shared.memory.settled(id, at: got.size)
+                }
+            }
         }
     }
 
-    private func release() {
-        defer { dragging = nil; zone = nil; hideGhost() }
-        guard let id = dragging, let frame = zone?.1, !DragToGroup.shared.isHoveringStrip,
-              let w = StageController.shared.inventory[id] else { return }
-        // Let the app finish its own drag first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            MainActor.assumeIsolated { StageController.shared.mover.animate(w, to: frame, duration: 0.25) }
+    /// Gives a snapped window its old size back where it was dropped. False if it wasn't snapped.
+    func restoreSize(of w: TrackedWindow, from snapped: CGSize, at end: CGRect, pointer: CGPoint) -> Bool {
+        // macOS may already have resized it, by tiling it or by untiling it.
+        guard let size = memory.original(w.id, now: snapped), memory.original(w.id, now: end.size) != nil else { return false }
+        var frame = SnapMemory.restored(end, to: size, pointer: pointer)
+        if let layout = ScreenLayouts.layout(containing: frame) {
+            frame = LaneGuard.correction(for: frame, in: layout, minSize: w.learnedMinSize) ?? frame
         }
+        StageController.shared.mover.animate(w, to: frame, duration: 0.2)
+        return true
     }
 
     private func showGhost(_ topLeftFrame: CGRect) {
@@ -87,8 +86,6 @@ final class SnapService {
             }
         }
     }
-
-    private func hideGhost() { ghost?.orderOut(nil) }
 
     private func makeGhost() -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
