@@ -46,6 +46,16 @@ enum CommandRouter {
             c.switchTo(id)
             return CommandReply(ok: true, message: "On stage: \(c.desk.active?.name ?? query)")
 
+        case .together(let queries, let name):
+            guard c.isRunning else { return .fail("Stage One is paused.") }
+            let apps = c.openApps(named: queries)
+            if let q = apps.unknown { return .fail("No open app matches “\(q)”.") }
+            guard apps.found.count > 1 else { return .fail("Name two apps or more.") }
+            guard let id = c.setApps(apps.found, name: name), let g = c.desk.groups.first(where: { $0.id == id }) else {
+                return .fail("Couldn't group those apps.")
+            }
+            return CommandReply(ok: true, message: "“\(g.name)” holds \(apps.found.map { StageController.appName($0) }.joined(separator: ", ")).")
+
         case .layout(let kind):
             LayoutService.apply(kind)
             return CommandReply(ok: true, message: "Layout: \(kind.title)")

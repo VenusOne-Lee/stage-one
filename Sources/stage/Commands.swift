@@ -55,6 +55,20 @@ struct GroupCommand: ParsableCommand {
     func run() throws { try runCommand(.group(group.joined(separator: " ")), output) }
 }
 
+/// SO-160.
+struct Together: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Put open apps together in one group.",
+        discussion: "The group remembers its apps: they go back to it when they are opened again.")
+    @Argument(help: "Two or more app names.") var apps: [String]
+    @Option(help: "Group name. Made from the app names when left out.") var name: String?
+    @OptionGroup var output: Output
+    func validate() throws {
+        if apps.count < 2 { throw ValidationError("Name two apps or more, like: stage together Mail Notes") }
+    }
+    func run() throws { try runCommand(.together(apps: apps, name: name), output) }
+}
+
 struct Layout: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Arrange the windows on stage: free, halves, focus, thirds, grid.")
     @Argument(help: "Layout name.") var kind: String

@@ -498,7 +498,19 @@ struct NumberBadge: View {
 struct NewGroupSlot: View {
     @ObservedObject var model: StripModel
     var body: some View {
-        if model.dragging {
+        if !model.dragging {
+            // SO-160: always in reach, so grouping doesn't depend on finding a menu.
+            Button { Panels.shared.show(.groupApps) } label: {
+                Text(model.size == .compact ? "+" : "+ Group apps")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(GlassBack(shape: Capsule()))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Put several apps in one group")
+            .accessibilityLabel("Group apps")
+        } else {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(model.dropOnNew ? Theme.spot : Theme.ink3, style: StrokeStyle(lineWidth: 2, dash: model.dropOnNew ? [] : [6, 4]))
                 .frame(width: 150, height: 60)
@@ -521,6 +533,14 @@ struct GroupMenu: View {
         Button("Show on stage") { controller.switchTo(group.id) }
         Button("Add to stage  ⌥-click") { controller.addToStage(group.id) }
         Divider()
+        Button("Choose apps…") { GroupAppsPanel.show(editing: group.id) }
+        Menu("Combine with") {
+            ForEach(controller.desk.groups.filter { $0.id != group.id }) { other in
+                Button(other.id == controller.desk.activeID ? "\(other.name) (on stage)" : other.name) {
+                    controller.combine(group.id, into: other.id)
+                }
+            }
+        }
         Button("Rename…", action: rename)
         Menu("Colour") {
             ForEach(GroupColor.palette, id: \.self) { hex in

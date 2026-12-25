@@ -21,6 +21,12 @@ Or in Terminal: `xattr -dr com.apple.quarantine "/Applications/Stage One.app"`, 
 
 **Permissions across updates.** macOS ties Accessibility and Screen Recording to the app's signature. Builds signed with a Developer ID or with the shared "Stage One Self-Signed" certificate (see [docs/RELEASING.md](docs/RELEASING.md)) keep them when you update. Ad-hoc builds, which include every release up to v0.1.2 and any build made without those signing secrets, look like a new app each time. If the strip says "Stage One can't see your windows", press **Repair access** there. It clears the stale entry and opens Settings with a tile you drag into the list.
 
+## Grouping apps
+
+Press ⌃⌥A (or **+ Group apps** in the strip), tick the apps that belong together and give the group a name. The group remembers its apps: quit one and open it again, and it goes back to its group. Right-click a tile to change its apps or combine it with another group. In a terminal: `stage together Mail Notes --name Admin`.
+
+Dragging a window onto a tile or ⌥-clicking a tile groups apps the same way. "Tidy into one group per app" leaves groups you put together alone.
+
 ## Meeting mode
 
 ⌃⌥M, the menu bar or the command bar turns it on, and by default it turns itself on while you share your screen (macOS Screen Sharing, Zoom, Teams, Meet in the browser). Windows of private apps (Mail, Messages, Slack and WhatsApp to start with; change them in Settings › Privacy) get a frosted cover reading "Hidden while you share", and the strip hides their previews. A scene can turn it on too.

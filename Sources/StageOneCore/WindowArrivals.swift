@@ -24,8 +24,8 @@ public struct WindowArrivals: Sendable {
     }
 
     /// App and name of every window that exists, also when it's minimised or on another Space.
-    private var apps: [UInt32: String] = [:]
-    private var names: [String: String] = [:]
+    public private(set) var apps: [UInt32: String] = [:]
+    public private(set) var names: [String: String] = [:]
     private var firstSeen: [UInt32: Date] = [:]
     private var launchedAt: [String: Date] = [:]
     /// Windows that joined the stage, and until when their app coming to the front counts as opening them.
@@ -64,7 +64,7 @@ public struct WindowArrivals: Sendable {
         let grouped = Set(desk.groups.flatMap(\.windowIDs))
         let new = live.filter { !grouped.contains($0) }
         let travelled = spaceChanged && new.contains { now.timeIntervalSince(firstSeen[$0] ?? now) > 3 }
-        let opening = placement == .ownStage && moment != .restoring && now >= quietUntil
+        let opening = (placement == .ownStage || desk.groups.contains(where: \.isKept)) && moment != .restoring && now >= quietUntil
 
         waiting = opening ? waiting.filter { $0.value >= now && existing.contains($0.key) } : [:]
         var frontApp: String?

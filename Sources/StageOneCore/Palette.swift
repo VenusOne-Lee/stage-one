@@ -16,6 +16,7 @@ public struct PaletteItem: Sendable, Equatable {
         case openRules
         case focusWindow(UInt32)
         case toggleMeetingMode
+        case groupApps
     }
 
     public var kind: Kind

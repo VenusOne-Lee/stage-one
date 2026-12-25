@@ -428,6 +428,15 @@ Why: core window behaviour was never confirmed outside unit tests.
 Acceptance:
 - [x] CI launches the app with real windows and checks grouping, switching, parking, pause, quit and crash recovery.
 
+### E17 Grouping apps (2026-12-25)
+### SO-160 · Put apps together, and keep them together · P0 · L
+Why: grouping meant dragging windows one at a time, a group forgot an app as soon as it quit, and Tidy broke up groups made by hand.
+Acceptance:
+- [ ] "Group apps" (strip, menu bar, command bar, ⌃⌥A, `stage together`) puts any open apps in one named group in one step.
+- [ ] A group put together by hand remembers its apps: a reopened app returns to it, it stays when its windows close, and scenes and restarts keep it.
+- [ ] A tile's menu changes a group's apps or combines it with another group.
+- [ ] Tidy leaves those groups alone. Grouping, combining and Tidy can be undone.
+
 ---
 
 ## 4. v0.1 test plan

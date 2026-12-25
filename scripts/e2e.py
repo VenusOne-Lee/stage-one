@@ -142,6 +142,7 @@ class Suite:
         self.helper_pid = {}
         self.groups = {}  # group name -> its windows, as they should be
         self.notes = []
+        self.restored = 0  # when a scene was last restored
 
     # Waiting
 
@@ -329,6 +330,7 @@ class Suite:
                       "--window", "Gamma 2|%g,%g,360,260" % (left + 200, y + 180),
                       "--poke", "%g,%g" % (x + 40, y + 90)],
         }
+        self.plan = plan
         for name, args in plan.items():
             self.mac.launch_windows_app(name, ["--state", self.state_path(name), *args])
             count = args.count("--window")
@@ -586,6 +588,7 @@ class Suite:
             json.dump(scene, f)
         self.command("import", path)
         self.command("restore", "E2E regrouped")
+        self.restored = time.monotonic()
         listed = {g["name"]: g["windows"] for g in self.list_groups() or []}
         want = len(self.groups["E2E Alpha"]) + len(self.groups["E2E Beta"])
         if listed.get("Client work") != want or "E2E Beta" in listed:
@@ -594,6 +597,41 @@ class Suite:
         self.groups = {"Client work": joined, **self.groups}
         self.expect_stage("Client work", timeout=5)
         return "“Client work” holds %d windows from two apps, all in place" % want
+
+    def apps_stay_together(self):
+        """Groups two apps, quits one, and opens it again from another stage."""
+        name = "Client work"  # the same apps as in scene_regroups, now put together by hand
+        self.command("together", "E2E Alpha", "E2E Beta", "--name", name)
+        want = len(self.groups[name])
+
+        def grouped():
+            listed = self.list_groups() or []
+            return [g["windows"] for g in listed if g["name"] == name] == [want] and not any(
+                g["name"] in ("E2E Alpha", "E2E Beta") for g in listed)
+        if not self.wait(grouped, 5, step=0.2):
+            raise Failed("expected one “%s” with %d windows, actual %s" % (name, want, self.list_groups()))
+        self.expect_stage(name, timeout=5)
+        self.switch("E2E Gamma")
+
+        old = self.helper_pid["Beta"]
+        self.mac.probe("quit", str(old))
+        self.groups[name] = [w for w in self.groups[name] if w.pid != old]
+        if not self.wait(lambda: [g["windows"] for g in self.list_groups() or [] if g["name"] == name] == [want - 1], 6, step=0.2):
+            raise Failed("expected “%s” to drop the closed window, actual %s" % (name, self.list_groups()))
+        os.remove(self.state_path("Beta"))
+        # For 8 seconds after a scene restore (the scenario before this one) the restore alone
+        # decides where windows go, so an app opened then stays on stage.
+        time.sleep(max(0, self.restored + 9 - time.monotonic()))
+        self.mac.launch_windows_app("Beta", ["--state", self.state_path("Beta"), *self.plan["Beta"]])
+        state = self.wait(lambda: self.state("Beta", 1), 15, step=0.1)
+        if not state:
+            raise Failed("expected the test app to open again, actual no window (test problem)")
+        self.helper_pid["Beta"] = state["pid"]
+        self.groups[name] += [Window(w["title"], w["id"], state["pid"]) for w in state["windows"]]
+        if not self.wait(grouped, 8, step=0.2):
+            raise Failed("expected the reopened app back in “%s”, actual %s" % (name, self.list_groups()))
+        self.expect_stage(name, timeout=5)
+        return "“%s” kept its place and took its app back when it reopened" % name
 
     def clean_quit(self):
         self.reset("E2E Gamma")
@@ -658,6 +696,7 @@ class Suite:
             ("pause restores all windows", self.pause_restores),
             ("resume works", self.resume_works),
             ("restoring a scene regroups windows", self.scene_regroups),
+            ("apps put together stay together", self.apps_stay_together),
             ("clean quit restores all windows", self.clean_quit),
             ("relaunch keeps groups", self.relaunch_keeps_groups),
             ("kill -9 restores all windows", self.kill_restores),

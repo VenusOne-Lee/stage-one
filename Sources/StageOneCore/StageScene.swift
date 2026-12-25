@@ -44,9 +44,11 @@ public struct StageScene: Codable, Sendable, Equatable, Identifiable {
         public var display: String?
         public var layout: LayoutKind
         public var windows: [Window]
+        /// SO-160: apps the user keeps together in this group.
+        public var apps: [String]?
 
-        public init(name: String, color: String, display: String?, layout: LayoutKind, windows: [Window]) {
-            self.name = name; self.color = color; self.display = display; self.layout = layout; self.windows = windows
+        public init(name: String, color: String, display: String?, layout: LayoutKind, windows: [Window], apps: [String]? = nil) {
+            self.name = name; self.color = color; self.display = display; self.layout = layout; self.windows = windows; self.apps = apps
         }
     }
 
@@ -148,7 +150,7 @@ public struct StageScene: Codable, Sendable, Equatable, Identifiable {
     public init(name: String, desk: Desk, windows: [UInt32: WindowSnapshot], layouts: [ScreenLayout], savedAt: Date = Date()) {
         let groups = desk.groups.map { g in
             Group(name: g.name, color: g.color, display: g.displayID, layout: g.layout,
-                  windows: g.windowIDs.compactMap { windows[$0] }.map(Window.init))
+                  windows: g.windowIDs.compactMap { windows[$0] }.map(Window.init), apps: g.apps)
         }
         self.init(name: name, savedAt: savedAt, displays: layouts.map(Display.init), groups: groups, active: desk.activeIndex ?? 0)
     }
