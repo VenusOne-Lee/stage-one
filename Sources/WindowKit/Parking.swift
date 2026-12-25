@@ -47,6 +47,14 @@ public final class Parking {
         ParkingCorner.isParked(frame, displays: displays)
     }
 
+    /// True for a window left in a corner without a record. One that is gliding back in, or whose
+    /// last known frame is out of date, is not a stray.
+    public func isStray(_ window: TrackedWindow) -> Bool {
+        guard records[window.id] == nil, mover.destination(of: window.id) == nil, Self.looksParked(window.frame),
+              let now = window.liveFrame() else { return false }
+        return Self.looksParked(now)
+    }
+
     /// Parks windows together. Their records reach the disk in one write before anything moves;
     /// then `bringIn` runs, so an incoming group is on screen before the outgoing one leaves.
     public func park(_ windows: [TrackedWindow], bringIn: () -> Void = {}) {
@@ -161,7 +169,7 @@ public final class Parking {
         // Windows that exist but can't be managed right now (another Space) keep their record.
         let stale = records.filter { !liveIDs.contains($0.key) && !inventory.aliveIDs.contains($0.key) }
         if !stale.isEmpty {
-            let orphans = live.filter { records[$0.id] == nil && Self.looksParked($0.frame) }
+            let orphans = live.filter(isStray)
             let staleList = Array(stale)
             let result = IdentityMatcher.match(saved: staleList.map { StageScene.Window($0.value.snapshot) }, live: orphans.map(\.snapshot))
             for m in result.matches {
@@ -175,9 +183,9 @@ public final class Parking {
             }
             save()
         }
-        for w in live where records[w.id] == nil && Self.looksParked(w.frame) {
-            // Unknown window in a corner: bring it back to the middle of the main display.
-            mover.setFrame(w, Self.centred(w.frame.size))
+        for w in live where isStray(w) {
+            // Back to where it last was, or the middle of the main display if that's unknown.
+            mover.setFrame(w, realFrame(of: w))
         }
     }
 
