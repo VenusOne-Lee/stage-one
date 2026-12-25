@@ -356,7 +356,7 @@ Acceptance:
 Why: a stage is useful for its content, not only its frames.
 Acceptance:
 - [x] Reads a window's text through Accessibility, including scrolled-out text, its file path or URL and the selection, capped at 20,000 characters.
-- [x] Skips secure fields and every window on the private list; a hung app costs at most 250 ms.
+- [x] Skips secure fields and every window on the private list; an app that is already hung costs about 250 ms.
 ### SO-141 · Stageshot context card · P1 · M
 Why: hand a whole stage to any AI tool in one keystroke.
 Acceptance:

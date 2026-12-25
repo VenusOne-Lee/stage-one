@@ -16,6 +16,7 @@ final class StageshotService {
 
     func install() {
         uninstall()
+        Self.prune()
         guard Preferences.shared.stageshotDoubleTap else { return }
         // Global key monitors need Accessibility, which the engine already requires.
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
