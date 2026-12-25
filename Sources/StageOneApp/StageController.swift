@@ -54,6 +54,7 @@ final class StageController: ObservableObject {
         screenToken = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensChanged() }
         }
+        NewWindowService.shared.start()
         inventory.start()
         parking.reconcile(with: inventory)
         let newLogin = !SessionRestore.sameLogin
@@ -99,6 +100,7 @@ final class StageController: ObservableObject {
         screenToken = nil
         parking.unparkAll(in: inventory)
         inventory.stop()
+        NewWindowService.shared.stop()
         started = false
     }
 
@@ -136,17 +138,8 @@ final class StageController: ObservableObject {
         // Full screen windows join a group too, so the strip can show them (with a badge).
         let full = inventory.fullscreen.keys.filter { !(perSpace && spaceDesks.contains($0)) }
         let before = desk
-        var apps: [CGWindowID: String] = [:], names: [String: String] = [:]
-        for w in inventory.windows + Array(inventory.fullscreen.values) {
-            apps[w.id] = w.bundleID
-            names[w.bundleID] = w.snapshot.appName
-        }
-        // A new window from the app the user is in gets that app's stage (its group, or a new one);
-        // anything else joins the stage. While switching or restoring, everything joins the stage.
-        let restoring = SceneRestore.lastRestoreAt.map { Date().timeIntervalSince($0) < 8 } ?? false
-        let front = isSwitching || restoring ? nil : NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let ownStage = desk.sync(liveWindowIDs: ids + full, aliveIDs: inventory.aliveIDs,
-                                 apps: apps, names: names, frontApp: front)
+        let ownStage = NewWindowService.shared.place(in: &desk, live: ids + full, inventory: inventory,
+                                                     busy: isSwitching || newSpace)
         if let ownStage, !newSpace {
             // The new window is in front of its group.
             lastFocused[ownStage] = desk.groups.first { $0.id == ownStage }?.windowIDs.first

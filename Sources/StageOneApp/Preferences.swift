@@ -25,6 +25,8 @@ final class Preferences: ObservableObject {
     @Published var stageManagerTurnedOff: Bool { didSet { d.set(stageManagerTurnedOff, forKey: "stageManagerTurnedOff") } }
     /// SO-014: one set of groups for every Space, or one per Space.
     @Published var spacesMode: SpacesMode { didSet { d.set(spacesMode.rawValue, forKey: "spacesMode") } }
+    /// SO-154: where a newly opened app goes.
+    @Published var newAppPlacement: NewAppPlacement { didSet { d.set(newAppPlacement.rawValue, forKey: "newAppPlacement") } }
     /// SO-042: layout shortcuts the user changed, by `LayoutShortcut` raw value.
     @Published var layoutShortcuts: [String: Shortcut] {
         didSet { d.set(try? JSONEncoder().encode(layoutShortcuts), forKey: "layoutShortcuts") }
@@ -88,5 +90,6 @@ final class Preferences: ObservableObject {
         meetingAuto = d.object(forKey: "meetingAuto") as? Bool ?? true
         mcpAllowed = d.stringArray(forKey: "mcpAllowed") ?? []
         spacesMode = SpacesMode(rawValue: d.string(forKey: "spacesMode") ?? "") ?? .shared
+        newAppPlacement = NewAppPlacement(rawValue: d.string(forKey: "newAppPlacement") ?? "") ?? .ownStage
     }
 }

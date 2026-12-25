@@ -238,6 +238,17 @@ private struct GeneralPane: View {
                 }
             }
             StageCard {
+                SettingRow(title: "New apps open", detail: newAppsDetail) {
+                    Picker("", selection: $prefs.newAppPlacement) {
+                        Text("In this stage").tag(NewAppPlacement.currentStage)
+                        Text("In their own stage").tag(NewAppPlacement.ownStage)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 260)
+                }
+            }
+            StageCard {
                 SettingRow(title: "Setup", detail: "Walk through permissions and Stage Manager again.") {
                     Button("Run setup again") { OnboardingWindow.shared.show() }
                         .buttonStyle(StageButtonStyle(kind: .ghost))
@@ -276,6 +287,13 @@ private struct GeneralPane: View {
         let now = AppleStageManager.isOn
         prefs.stageManagerTurnedOff = !now
         if stageManagerOn != now { stageManagerOn = now }
+    }
+
+    private var newAppsDetail: String {
+        switch prefs.newAppPlacement {
+        case .currentStage: return "A new app joins the windows on stage."
+        case .ownStage: return "A new app takes the stage. New windows of an app already on stage stay with it."
+        }
     }
 
     private var spacesDetail: String {
