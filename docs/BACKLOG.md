@@ -386,6 +386,7 @@ Acceptance:
 - [ ] On macOS 26 with Apple Intelligence, suggests stage names and a one-line summary with Foundation Models; falls back to app and title heuristics.
 
 ### E16 Better than Stage Manager (core reliability, from real complaints, 2026-12-25)
+All ten are written. The desktop test (SO-159) passes for switching, frozen apps, new windows of an open app, pause and resume, scene restore, quit, relaunch and kill. Boxes stay open until the rest is confirmed on a real Mac: a login after a restart, displays and sleep, shortcuts, dragging and VoiceOver.
 ### SO-150 · Restart really restores · P0 · M
 Why: Stage Manager forgets every group on a restart; Stage One overwrote its own last session while apps were still reopening.
 Acceptance:
@@ -425,7 +426,7 @@ Acceptance:
 ### SO-159 · End-to-end test on a real macOS desktop · P0 · L
 Why: core window behaviour was never confirmed outside unit tests.
 Acceptance:
-- [ ] CI launches the app with real windows and checks grouping, switching, parking, pause, quit and crash recovery.
+- [x] CI launches the app with real windows and checks grouping, switching, parking, pause, quit and crash recovery.
 
 ---
 
