@@ -108,6 +108,9 @@ defaults write "$BUNDLE_ID" paused -bool false
 defaults write "$BUNDLE_ID" stripEdge left
 defaults write "$BUNDLE_ID" overlapMode reserve
 defaults write "$BUNDLE_ID" stripSize full
+# SO-142: one private window, which must never show up in what `stage context` and `find` read.
+PRIVATE='{"apps":["com.apple.mail"],"titles":[{"pattern":"Gamma 2"}]}'
+defaults write "$BUNDLE_ID" privateList -data "$(printf '%s' "$PRIVATE" | xxd -p | tr -d '\n')"
 
 echo "== Privacy access"
 if ! scripts/e2e-grant.sh "$APP"; then
