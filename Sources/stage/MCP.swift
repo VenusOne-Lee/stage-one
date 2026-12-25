@@ -11,7 +11,8 @@ struct MCP: ParsableCommand {
         discussion: """
         Add to your MCP client's config, for example:
           { "mcpServers": { "stage-one": { "command": "/usr/local/bin/stage", "args": ["mcp"] } } }
-        Tools: list_scenes, restore_scene, save_scene, list_groups, arrange, rewind_points.
+        Tools: list_scenes, restore_scene, save_scene, list_groups, arrange, rewind_points,
+        get_stage_context, find, stageshot (these read window text; private windows are left out).
         restore_scene and arrange ask in Stage One unless allowed in Settings › Integrations.
         """
     )

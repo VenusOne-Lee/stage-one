@@ -365,7 +365,7 @@ Acceptance:
 ### SO-142 · Agent bridge: context tools · P1 · S
 Why: Claude Code and Codex can see a stage without pasting.
 Acceptance:
-- [ ] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
+- [x] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
 ### SO-143 · Find inside windows in ⌘K · P1 · M
 Acceptance:
 - [ ] ⌘K matches text inside windows of every stage in under 300 ms on a warm index; picking a hit brings its stage and window forward.

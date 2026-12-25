@@ -89,7 +89,52 @@ enum CommandRouter {
         case .ask:
             // Confirmation happens in CommandServer, off the main thread; nothing else sends this.
             return .fail("This request needs confirmation in Stage One.")
+
+        case .context, .find:
+            // These read windows, which takes a moment: CommandServer runs them through `runAsync`.
+            return .fail("This request needs the stage command line or an AI assistant.")
         }
+    }
+
+    /// SO-142: commands that read what is in windows.
+    static func runAsync(_ command: Command) async -> CommandReply {
+        switch command {
+        case .context(let name, let copy):
+            if let name, group(matching: name) == nil { return .fail("No group matches “\(name)”.") }
+            guard let card = await StageshotService.shared.capture(group: name) else {
+                return .fail(StageController.shared.isRunning ? "Nothing on stage." : "Stage One is paused.")
+            }
+            if copy { StageshotService.shared.copy(card) }
+            let n = card.windows.count
+            let left = card.privateLeftOut > 0 ? " \(card.privateLeftOut) private left out." : ""
+            return CommandReply(ok: true, message: "“\(card.group)”: \(n) window\(n == 1 ? "" : "s").\(left)", context: card)
+        case .find(let query):
+            let hits = await findText(query)
+            return CommandReply(ok: true, message: hits.isEmpty ? "No window shows “\(query)”." : "\(hits.count) match\(hits.count == 1 ? "" : "es")",
+                                hits: hits)
+        default:
+            return run(command)
+        }
+    }
+
+    /// Reads every non-private window on every stage (up to 40) and matches the text.
+    static func findText(_ query: String, maxWindows: Int = 40) async -> [FindHit] {
+        let c = StageController.shared
+        guard c.isRunning else { return [] }
+        var items: [(group: String, window: TrackedWindow)] = []
+        for g in c.desk.groups {
+            let all = g.windowIDs.compactMap { c.inventory[$0] }
+            let kept = StageContext.filter(all, privateList: Preferences.shared.privateList, bundleID: \.bundleID, title: \.title).kept
+            items += kept.map { (group: g.name, window: $0) }
+        }
+        let reads = items.prefix(maxWindows).map { item in
+            (item.group, Task { await WindowText.read(item.window) })
+        }
+        var hits: [FindHit] = []
+        for (group, task) in reads {
+            if let h = TextFinder.hit(query, in: await task.value, group: group) { hits.append(h) }
+        }
+        return hits
     }
 
     /// Hook for SO-060 (Rewind).

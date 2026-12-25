@@ -20,6 +20,11 @@ public enum Command: Codable, Sendable, Equatable {
     case rewindPoints
     /// SO-121: run `command` once the user allows `tool` in Stage One (or has allowed it for good).
     indirect case ask(tool: String, command: Command)
+    /// SO-142: what is in a group (the stage on stage when nil), as a context card.
+    /// `copy` also puts it on the clipboard, like Stageshot.
+    case context(group: String?, copy: Bool)
+    /// SO-142: text in any window on any stage.
+    case find(String)
 
     /// Parses `stageone://<verb>?k=v` URLs (SO-101).
     public init?(url: URL) {
@@ -63,10 +68,15 @@ public struct CommandReply: Codable, Sendable {
     public var layouts: [String]?
     /// SO-121: rewind points, oldest first.
     public var points: [Date]?
+    /// SO-142: a stage's content.
+    public var context: StageContext?
+    /// SO-142: where some text was found.
+    public var hits: [FindHit]?
 
     public init(ok: Bool, message: String, scenes: [SceneSummary]? = nil, groups: [GroupSummary]? = nil, layouts: [String]? = nil,
-                points: [Date]? = nil) {
+                points: [Date]? = nil, context: StageContext? = nil, hits: [FindHit]? = nil) {
         self.ok = ok; self.message = message; self.scenes = scenes; self.groups = groups; self.layouts = layouts; self.points = points
+        self.context = context; self.hits = hits
     }
 
     public static func fail(_ m: String) -> CommandReply { CommandReply(ok: false, message: m) }

@@ -122,3 +122,40 @@ struct Rewind: ParsableCommand {
         try runCommand(.rewind(to: date), output)
     }
 }
+
+/// SO-142: what is in a stage's windows, as Markdown.
+struct Context: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Print what is on a stage: each window's text, path or address, and where its picture was saved.",
+        discussion: "Private windows (Settings › Privacy) are left out.")
+    @Argument(help: "Group name or strip number. Leave out for the stage on screen.") var group: [String] = []
+    @Flag(help: "Also copy it to the clipboard, like Stageshot.") var copy = false
+    @OptionGroup var output: Output
+
+    func run() throws {
+        let name = group.joined(separator: " ")
+        try runCommand(.context(group: name.isEmpty ? nil : name, copy: copy), output) { r in
+            guard let card = r.context else { print(r.message); return }
+            print(card.markdown())
+            let pictures = card.windows.compactMap(\.imagePath)
+            if !pictures.isEmpty { print("\nPictures:\n" + pictures.map { "  " + $0 }.joined(separator: "\n")) }
+        }
+    }
+}
+
+/// SO-142: text in any window on any stage.
+struct Find: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Find text in the windows of every stage.")
+    @Argument(help: "The text to look for.") var text: [String]
+    @OptionGroup var output: Output
+
+    func run() throws {
+        let query = text.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { throw ValidationError("Give some text to look for, like: stage find invoice 2041") }
+        try runCommand(.find(query), output) { r in
+            let hits = r.hits ?? []
+            if hits.isEmpty { print(r.message); return }
+            for h in hits { print("\(h.group) › \(h.app) · \(h.title)\n  \(h.snippet)") }
+        }
+    }
+}

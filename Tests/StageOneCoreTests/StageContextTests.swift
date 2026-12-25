@@ -117,4 +117,18 @@ final class StageContextTests: XCTestCase {
         let data = try JSONEncoder().encode(card)
         XCTAssertEqual(try JSONDecoder().decode(StageContext.self, from: data), card)
     }
+
+    func testFinderSnippet() {
+        XCTAssertEqual(TextFinder.snippet(of: "invoice", in: "Your INVOICE is due", radius: 4), "…our INVOICE is …")
+        XCTAssertEqual(TextFinder.snippet(of: "cafe", in: "Café hours"), "Café hours")
+        XCTAssertNil(TextFinder.snippet(of: "x", in: "abc"))
+        XCTAssertNil(TextFinder.snippet(of: "  ", in: "abc"))
+        XCTAssertEqual(TextFinder.snippet(of: "b", in: "a\nb\nc"), "a b c")
+    }
+
+    func testFinderChecksTitleBeforeText() {
+        let w = WindowContext(app: "Mail", bundleID: "m", title: "Invoice 2041", text: "pay invoice 2041 soon")
+        XCTAssertEqual(TextFinder.hit("invoice 2041", in: w, group: "Admin")?.snippet, "Invoice 2041")
+        XCTAssertNil(TextFinder.hit("payroll", in: w, group: "Admin"))
+    }
 }

@@ -11,6 +11,8 @@ public enum MCPServer {
         /// Changes the desk, so Stage One asks first unless the user allowed it for good.
         public var changesDesk: Bool
         public var params: [(name: String, description: String, enumValues: [String]?)]
+        /// Params that may be left out.
+        public var optional: Set<String> = []
     }
 
     public static let tools: [Tool] = [
@@ -26,13 +28,27 @@ public enum MCPServer {
              changesDesk: true, params: [("layout", "The layout.", LayoutKind.allCases.map(\.rawValue))]),
         Tool(name: "rewind_points", description: "List the times the desk can be rewound to (snapshots from the last 7 days).",
              changesDesk: false, params: []),
+        // SO-142: what is in the windows. Private windows (Settings › Privacy) are never included.
+        Tool(name: "get_stage_context", description: "Read what is on a stage: for each window its app, title, file path or web address, selected text, readable text and a picture. Without a group, the stage on screen now.",
+             changesDesk: false, params: [("group", "Group name or strip number. Leave out for the stage on screen.", nil)], optional: ["group"]),
+        Tool(name: "find", description: "Find text in the windows of every stage, including ones off screen. Returns the group, app, window and a snippet for each match.",
+             changesDesk: false, params: [("query", "The text to look for. Case and accents are ignored.", nil)]),
+        Tool(name: "stageshot", description: "Capture the stage on screen like the user's Stageshot key: the same as get_stage_context, and with copy \"true\" also put it on the clipboard.",
+             changesDesk: false, params: [("copy", "\"true\" to also copy it to the clipboard.", ["true", "false"])], optional: ["copy"]),
     ]
+
+    /// Images are at most this many per reply.
+    public static let maxImages = 8
+
+    /// Reads a picture the app saved; `stage mcp` runs on the same Mac.
+    public static func readFile(_ path: String) -> Data? { try? Data(contentsOf: URL(fileURLWithPath: path)) }
 
     /// Tools the user can allow without asking (Settings › Integrations).
     public static var askingTools: [String] { tools.filter(\.changesDesk).map(\.name) }
 
     /// Handles one line. Returns the reply line, or nil for notifications.
-    public static func handle(_ line: Data, send: (Command) throws -> CommandReply) -> Data? {
+    public static func handle(_ line: Data, send: (Command) throws -> CommandReply,
+                              loadImage: (String) -> Data? = MCPServer.readFile) -> Data? {
         guard let obj = try? JSONSerialization.jsonObject(with: line), let req = obj as? [String: Any] else {
             return encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]])
         }
@@ -54,7 +70,7 @@ public enum MCPServer {
                 "protocolVersion": asked ?? protocolVersion,
                 "capabilities": ["tools": ["listChanged": false]],
                 "serverInfo": ["name": "stage-one", "title": "Stage One", "version": "0.1.0"],
-                "instructions": "Stage One manages macOS windows in groups and saved scenes. Tools that move windows ask the user in Stage One first.",
+                "instructions": "Stage One manages macOS windows in groups and saved scenes, and can read what is in the windows on a stage (get_stage_context, find). Tools that move windows ask the user in Stage One first.",
             ])
         case "ping":
             return result([String: Any]())
@@ -65,7 +81,7 @@ public enum MCPServer {
                 return error(-32602, "Unknown tool: \(params["name"] as? String ?? "")")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            return result(call(tool, args, send: send))
+            return result(call(tool, args, send: send, loadImage: loadImage))
         default:
             return error(-32601, "Method not found: \(method)")
         }
@@ -81,7 +97,7 @@ public enum MCPServer {
         return [
             "name": t.name,
             "description": t.description + (t.changesDesk ? " Stage One asks the user to allow it unless they allowed it for good." : ""),
-            "inputSchema": ["type": "object", "properties": props, "required": t.params.map(\.name)],
+            "inputSchema": ["type": "object", "properties": props, "required": t.params.map(\.name).filter { !t.optional.contains($0) }],
             "annotations": ["readOnlyHint": !t.changesDesk && t.name != "save_scene", "destructiveHint": false,
                             "idempotentHint": !t.changesDesk],
         ]
@@ -106,6 +122,11 @@ public enum MCPServer {
         case "restore_scene":
             guard let n = arg("name") else { return .invalid("restore_scene needs a name.") }
             c = .restore(scene: n)
+        case "get_stage_context": c = .context(group: arg("group"), copy: false)
+        case "stageshot": c = .context(group: nil, copy: arg("copy")?.lowercased() == "true")
+        case "find":
+            guard let q = arg("query") else { return .invalid("find needs some text to look for.") }
+            c = .find(q)
         case "arrange":
             guard let l = arg("layout").flatMap(LayoutKind.init(loose:)) else {
                 return .invalid("arrange needs a layout: \(LayoutKind.allCases.map(\.rawValue).joined(separator: ", ")).")
@@ -116,7 +137,8 @@ public enum MCPServer {
         return .run(tool.changesDesk ? .ask(tool: tool.name, command: c) : c)
     }
 
-    static func call(_ tool: Tool, _ args: [String: Any], send: (Command) throws -> CommandReply) -> [String: Any] {
+    static func call(_ tool: Tool, _ args: [String: Any], send: (Command) throws -> CommandReply,
+                     loadImage: (String) -> Data? = MCPServer.readFile) -> [String: Any] {
         let command: Command
         switch Self.command(for: tool, args) {
         case .invalid(let m): return text(m, isError: true)
@@ -128,6 +150,12 @@ public enum MCPServer {
         }
         guard reply.ok else { return text(reply.message, isError: true) }
         var out = text(body(tool.name, reply), isError: false)
+        if let card = reply.context {
+            let images: [[String: Any]] = card.windows.compactMap(\.imagePath).prefix(maxImages).compactMap { path in
+                loadImage(path).map { ["type": "image", "data": $0.base64EncodedString(), "mimeType": mimeType(path)] }
+            }
+            out["content"] = (out["content"] as? [[String: Any]] ?? []) + images
+        }
         if let structured = structured(tool.name, reply) { out["structuredContent"] = structured }
         return out
     }
@@ -137,6 +165,8 @@ public enum MCPServer {
     }
 
     static func iso(_ d: Date) -> String { d.formatted(.iso8601) }
+
+    static func mimeType(_ path: String) -> String { path.lowercased().hasSuffix(".png") ? "image/png" : "image/jpeg" }
 
     static func body(_ tool: String, _ r: CommandReply) -> String {
         switch tool {
@@ -152,6 +182,12 @@ public enum MCPServer {
             let p = r.points ?? []
             if p.isEmpty { return "No rewind points yet." }
             return p.map(iso).joined(separator: "\n")
+        case "get_stage_context", "stageshot":
+            return r.context?.markdown() ?? r.message
+        case "find":
+            let h = r.hits ?? []
+            if h.isEmpty { return r.message }
+            return h.map { "- \($0.group) › \($0.app) · \($0.title): \($0.snippet)" }.joined(separator: "\n")
         default:
             return r.message
         }
@@ -167,6 +203,8 @@ public enum MCPServer {
             return ["groups": (r.groups ?? []).map { ["index": $0.index, "name": $0.name, "windows": $0.windows, "active": $0.active] as [String: Any] }]
         case "rewind_points":
             return ["points": (r.points ?? []).map(iso)]
+        case "find":
+            return ["hits": (r.hits ?? []).map { ["group": $0.group, "app": $0.app, "title": $0.title, "snippet": $0.snippet] }]
         default:
             return nil
         }
