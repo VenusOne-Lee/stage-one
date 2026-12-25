@@ -21,11 +21,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refreshIcon()
     }
 
-    /// The ring is dimmed while Stage One is paused.
+    /// The ring is dimmed while Stage One isn't managing windows. `Engine` calls this on every change.
     func refreshIcon() {
-        let paused = Preferences.shared.paused
-        statusItem?.button?.image = Mark.image(size: 18, color: paused ? Theme.nsSpot.withAlphaComponent(0.4) : Theme.nsSpot)
-        statusItem?.button?.toolTip = paused ? "Stage One (paused)" : "Stage One"
+        let state = Engine.state
+        statusItem?.button?.image = Mark.image(size: 18, color: state == .running ? Theme.nsSpot : Theme.nsSpot.withAlphaComponent(0.4))
+        statusItem?.button?.toolTip = "Stage One\(Self.suffix(state))"
+    }
+
+    private static func suffix(_ state: Engine.State) -> String {
+        switch state {
+        case .running: return ""
+        case .paused: return " (paused)"
+        case .needsAccess: return " (needs Accessibility)"
+        }
     }
 
     // MARK: NSMenuDelegate
@@ -33,28 +41,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let prefs = Preferences.shared
+        let state = Engine.state
+        // Items that need live windows are off while the engine is stopped.
+        let live = state == .running
 
-        menu.addItem(headerItem(prefs))
+        menu.addItem(headerItem(prefs, state))
         menu.addItem(.separator())
 
-        menu.addItem(item("Save scene…", #selector(saveScene), key: "s", modifiers: [.command, .shift]))
+        menu.addItem(item("Save scene…", #selector(saveScene), key: "s", modifiers: [.command, .shift], enabled: live))
         menu.addItem(item("Scenes", #selector(scenes)))
         menu.addItem(item("Rewind", #selector(rewind)))
         menu.addItem(item("View", #selector(showView)))
         menu.addItem(item("Rules", #selector(rules)))
-        menu.addItem(item("Tidy into one group per app", #selector(tidyByApp)))
+        menu.addItem(item("Tidy into one group per app", #selector(tidyByApp), enabled: live))
         menu.addItem(item("Command bar  \(LayoutShortcut.commandBar.shortcut(in: prefs.layoutShortcuts).display)", #selector(commandBar)))
         // SO-141.
-        menu.addItem(item("Copy stage for AI  \(LayoutShortcut.stageshot.shortcut(in: prefs.layoutShortcuts).display)", #selector(stageshot)))
+        menu.addItem(item("Copy stage for AI  \(LayoutShortcut.stageshot.shortcut(in: prefs.layoutShortcuts).display)", #selector(stageshot), enabled: live))
         // SO-110.
-        let meeting = item("Meeting mode  \(LayoutShortcut.meetingMode.shortcut(in: prefs.layoutShortcuts).display)", #selector(toggleMeeting))
+        let meeting = item("Meeting mode  \(LayoutShortcut.meetingMode.shortcut(in: prefs.layoutShortcuts).display)", #selector(toggleMeeting), enabled: live)
         meeting.state = MeetingMode.shared.on ? .on : .off
         menu.addItem(meeting)
         menu.addItem(.separator())
 
         menu.addItem(item("Settings…", #selector(settings), key: ","))
-        let pause = item(prefs.paused ? "Resume Stage One" : "Pause Stage One", #selector(togglePause))
-        menu.addItem(pause)
+        switch state {
+        case .running: menu.addItem(item("Pause Stage One", #selector(pause)))
+        case .paused: menu.addItem(item("Resume Stage One", #selector(resume)))
+        case .needsAccess: menu.addItem(item("Turn on Accessibility…", #selector(resume)))
+        }
         // SO-135: Help › Send feedback.
         let help = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
         let helpMenu = NSMenu(title: "Help")
@@ -70,7 +84,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     /// First line: the scene on stage, with "· edited" once the desk has changed.
-    private func headerItem(_ prefs: Preferences) -> NSMenuItem {
+    private func headerItem(_ prefs: Preferences, _ state: Engine.State) -> NSMenuItem {
         let title: String
         if let scene = prefs.currentScene, !scene.isEmpty {
             title = prefs.sceneEdited ? "\(scene) · edited" : scene
@@ -79,7 +93,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         header.isEnabled = false
-        header.attributedTitle = NSAttributedString(string: prefs.paused ? "\(title) (paused)" : title, attributes: [
+        header.attributedTitle = NSAttributedString(string: title + Self.suffix(state), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
             .foregroundColor: NSColor.labelColor,
         ])
@@ -88,9 +102,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func item(_ title: String, _ action: Selector, key: String = "",
-                      modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+                      modifiers: NSEvent.ModifierFlags = [.command], enabled: Bool = true) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
         i.target = self
+        i.isEnabled = enabled
         if !key.isEmpty { i.keyEquivalentModifierMask = modifiers }
         return i
     }
@@ -120,8 +135,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         SettingsWindow.shared.show(tab: .general)
     }
 
-    @objc private func togglePause() {
-        if Preferences.shared.paused { Engine.resume() } else { Engine.pause() }
-        refreshIcon()
-    }
+    @objc private func pause() { Engine.pause() }
+    @objc private func resume() { Engine.resume() }
 }

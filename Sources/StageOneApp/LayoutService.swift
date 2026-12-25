@@ -49,6 +49,7 @@ enum LayoutService {
 
     static func uninstall() {
         LayoutBar.shared.uninstall()
+        installed = false
     }
 
     /// The usable area a group lives in: its display, or the display holding its front window.
@@ -81,7 +82,7 @@ enum LayoutService {
 
     static func arrangeActive(animated: Bool = true) {
         let c = StageController.shared
-        guard let g = c.desk.active else { return }
+        guard c.isRunning, let g = c.desk.active else { return }
         for (id, frame) in frames(for: g) {
             guard let w = c.inventory[id], !c.parking.isParked(id) else { continue }
             if animated { c.mover.animate(w, to: frame, duration: 0.45) } else { c.mover.setFrame(w, frame) }

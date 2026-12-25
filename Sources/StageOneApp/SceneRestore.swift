@@ -27,9 +27,13 @@ enum SceneRestore {
     @discardableResult
     static func restore(_ scene: StageScene, undoable: Bool = true, relaunch: Bool = true, quiet: Bool = false,
                         setsCurrent: Bool = true) -> Outcome {
+        let c = StageController.shared
+        guard c.isRunning else {
+            Toast.shared.show("Stage One is paused", detail: "Resume it to restore “\(scene.name)”.")
+            return Outcome(placed: 0, missing: [])
+        }
         noteRestoring()
         SessionRestore.shared.cancel()
-        let c = StageController.shared
         if undoable {
             undoScene = Scenes.capture(name: "Before restoring \(scene.name)")
             undoExpiry = Date().addingTimeInterval(30)
@@ -58,7 +62,7 @@ enum SceneRestore {
     }
 
     static func undo() {
-        guard let s = undoScene, let exp = undoExpiry, exp > Date() else { return }
+        guard let s = undoScene, let exp = undoExpiry, exp > Date(), StageController.shared.isRunning else { return }
         undoScene = nil
         SessionRestore.shared.cancel()
         apply(s)
