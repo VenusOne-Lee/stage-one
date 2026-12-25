@@ -83,6 +83,17 @@ public struct StripVisibility: Sendable, Equatable {
         }
     }
 
+    public enum PointerZone: Sendable, Equatable { case outside, lane, edge }
+
+    /// Where the pointer is relative to the strip. While this stays the same, moving the
+    /// pointer changes nothing, so the app has no work to do.
+    public static func zone(_ p: CGPoint, lane: CGRect, edge: ScreenEdge, screen: CGRect) -> PointerZone {
+        // The pointer can rest on the far edges, which `contains` leaves out.
+        guard screen.insetBy(dx: -1, dy: -1).contains(p) else { return .outside }
+        if pointerAtEdge(p, lane: lane, edge: edge) { return .edge }
+        return lane.contains(p) ? .lane : .outside
+    }
+
     /// The lane moved `slide` points toward its edge (where the strip sits while hidden).
     public static func hiddenLane(_ lane: CGRect, edge: ScreenEdge) -> CGRect {
         switch edge {

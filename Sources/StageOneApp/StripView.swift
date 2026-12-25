@@ -8,12 +8,16 @@ struct StripView: View {
     @ObservedObject var model: StripModel
     @ObservedObject var controller: StageController
     @ObservedObject var prefs: Preferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let searching = controller.desk.groups.count > StripSearch.threshold && model.size == .full
+        // A double-clicked label is already on stage; its tile stays while the name is edited.
+        let shown = controller.desk.groups.filter { $0.id != controller.desk.activeID || $0.id == model.renaming }
         let groups = searching
-            ? StripSearch.filter(controller.desk.stripGroups, query: model.query, apps: { controller.appNames(of: $0) })
-            : controller.desk.stripGroups
+            ? StripSearch.filter(shown, query: model.query, apps: { controller.appNames(of: $0) })
+            : shown
+        let openFirst: () -> Void = { if let g = groups.first { model.query = ""; StripManager.shared.open(g.id) } }
         let vertical = model.edge.isVertical
         // SO-024: any number of groups; the strip scrolls past the visible slots.
         Group {
@@ -22,7 +26,7 @@ struct StripView: View {
                 AccessCard().padding(12)
             } else if vertical {
                 VStack(spacing: 8) {
-                    if searching { StripSearchField(text: $model.query).padding(.horizontal, 12).padding(.top, 8) }
+                    if searching { StripSearchField(text: $model.query, openFirst: openFirst).padding(.horizontal, 12).padding(.top, 8) }
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: model.size == .compact ? 10 : 14) { tiles(groups) }
                             .padding(.top, searching ? 4 : 8)
@@ -33,7 +37,7 @@ struct StripView: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    if searching { StripSearchField(text: $model.query).frame(width: 150).padding(.leading, 12) }
+                    if searching { StripSearchField(text: $model.query, openFirst: openFirst).frame(width: 150).padding(.leading, 12) }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) { tiles(groups) }
                             .padding(.horizontal, 12)
@@ -43,6 +47,8 @@ struct StripView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Window groups")
         .coordinateSpace(name: "strip")
         .onPreferenceChange(TileFrameKey.self) { [model] frames in
             MainActor.assumeIsolated { model.tileFrames = frames }
@@ -50,7 +56,7 @@ struct StripView: View {
         .onPreferenceChange(NewSlotFrameKey.self) { [model] f in
             MainActor.assumeIsolated { model.newSlotFrame = f }
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: groups.map(\.id))
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: groups.map(\.id))
     }
 
     @ViewBuilder
@@ -67,7 +73,13 @@ struct StripView: View {
             .background(GeometryReader { geo in
                 Color.clear.preference(key: TileFrameKey.self, value: [g.id: geo.frame(in: .named("strip"))])
             })
-            .transition(.scale(scale: 0.8).combined(with: .opacity))
+            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.8).combined(with: .opacity))
+        }
+        if groups.isEmpty, controller.desk.groups.count > StripSearch.threshold {
+            Text("No groups match")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(GlassBack(shape: Capsule()))
         }
         NewGroupSlot(model: model)
     }
@@ -105,77 +117,84 @@ struct GroupTile: View {
     @ObservedObject var controller: StageController
     @ObservedObject var model: StripModel
     @State private var hover = false
-    @State private var renaming = false
-    @State private var draft = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let windows = controller.windows(of: group)
+        let pressed = model.pressed == group.id
+        let scale: CGFloat = pressed && !reduceMotion ? 0.97 : 1
         VStack(spacing: 6) {
-            ZStack {
-                ForEach(Array(windows.prefix(3).enumerated().reversed()), id: \.element.id) { i, w in
-                    WindowPreview(window: w, thumbnails: controller.thumbnails)
-                        .frame(width: 150, height: 96)
-                        .offset(x: CGFloat(i) * 7 * sideSign, y: CGFloat(i) * -5)
-                        .scaleEffect(1 - CGFloat(i) * 0.06)
-                }
-                if windows.isEmpty {
-                    RoundedRectangle(cornerRadius: 8).fill(Theme.glass).frame(width: 150, height: 96)
-                        .overlay(Text("Empty").font(.caption).foregroundStyle(Theme.ink3))
-                }
-            }
-            .rotation3DEffect(.degrees(hover ? 14 : 24), axis: tiltAxis, anchor: tiltAnchor, perspective: 0.6)
-            .offset(x: edge.isVertical ? (hover ? 5 * sideSign : 0) : 0, y: edge.isVertical ? 0 : (hover ? 5 * sideSign : 0))
-            .overlay(alignment: .topLeading) {
-                if model.showNumbers && number <= 9 { NumberBadge(number: number) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if controller.hasFullscreen(group) { FullscreenBadge() }
-            }
-            .overlay {
-                if model.dropTarget == group.id {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Theme.spot, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                        .padding(-6)
-                }
-            }
-            label(windows)
+            stack(windows)
+                .accessibilityHidden(true)
+            label
         }
-        .frame(maxWidth: 180)
+        .frame(width: 180)
+        .background(TileBack(pressed: pressed, hover: hover && reduceMotion))
+        .scaleEffect(scale)
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: 0.2)) { hover = h } }
-        .onTapGesture {
-            if NSEvent.modifierFlags.contains(.option) { controller.addToStage(group.id) } else { controller.switchTo(group.id) }
-        }
-        .contextMenu { GroupMenu(group: group, controller: controller, rename: { draft = group.name; renaming = true }) }
-        .tileDragAndDrop(group, model: model, controller: controller)
+        .onHover { h in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { hover = h } }
+        .onTapGesture { StripManager.shared.open(group.id, add: NSEvent.modifierFlags.contains(.option)) }
+        .contextMenu { GroupMenu(group: group, controller: controller, rename: { model.renaming = group.id }) }
         .help("\(group.name) · ⌥-click to add to the stage")
+        .modifier(GroupAccess(group: group, label: controller.spokenLabel(group, number: number),
+                              renaming: model.renaming == group.id, controller: controller, model: model))
+        .tileDragAndDrop(group, model: model, controller: controller)
     }
 
-    @ViewBuilder
-    private func label(_ windows: [TrackedWindow]) -> some View {
+    private func stack(_ windows: [TrackedWindow]) -> some View {
+        let lifted = hover && !reduceMotion
+        let shift: CGFloat = lifted ? 5 * sideSign : 0
+        return ZStack {
+            ForEach(Array(windows.prefix(3).enumerated().reversed()), id: \.element.id) { i, w in
+                WindowPreview(window: w, thumbnail: controller.thumbnails.thumbnail(for: w.id))
+                    .frame(width: 150, height: 96)
+                    .offset(x: CGFloat(i) * 7 * sideSign, y: CGFloat(i) * -5)
+                    .scaleEffect(1 - CGFloat(i) * 0.06)
+            }
+            if windows.isEmpty {
+                RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0xfffcf9, alpha: 0.94)).frame(width: 150, height: 96)
+                    .overlay(Text("Empty").font(.caption).foregroundStyle(Theme.ink2))
+            }
+        }
+        .rotation3DEffect(.degrees(lifted ? 14 : 24), axis: tiltAxis, anchor: tiltAnchor, perspective: 0.6)
+        .offset(x: edge.isVertical ? shift : 0, y: edge.isVertical ? 0 : shift)
+        .overlay(alignment: .topLeading) {
+            if (model.showNumbers || hover) && number <= 9 { NumberBadge(number: number) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if controller.hasFullscreen(group) { FullscreenBadge() }
+        }
+        .overlay {
+            if model.dropTarget == group.id {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Theme.spot, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(-6)
+            }
+        }
+    }
+
+    private var label: some View {
         HStack(spacing: 4) {
             ForEach(Array(controller.appIcons(of: group).enumerated()), id: \.offset) { _, icon in
-                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                Image(nsImage: icon).resizable().frame(width: 16, height: 16).accessibilityHidden(true)
             }
-            if renaming {
-                TextField("Group name", text: $draft, onCommit: {
-                    controller.rename(group.id, to: draft)
-                    renaming = false
-                })
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(maxWidth: 120)
-                .onExitCommand { renaming = false }
+            if model.renaming == group.id {
+                RenameField(group: group, controller: controller, model: model).frame(maxWidth: 120)
             } else {
                 Text(group.name)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                    .onTapGesture(count: 2) { draft = group.name; renaming = true }
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(Capsule().fill(Theme.glass))
+        .background(GlassBack(shape: Capsule()))
+        .contentShape(Capsule())
+        // A single tap, so the click acts at once; StripPanel turns a second one into a rename.
+        .onTapGesture {
+            guard model.renaming != group.id else { return }
+            StripManager.shared.open(group.id, add: NSEvent.modifierFlags.contains(.option), onLabel: true)
+        }
     }
 
     /// +1 when the stage is to the right/bottom of the strip.
@@ -191,31 +210,133 @@ struct GroupTile: View {
     }
 }
 
+/// Glass behind strip text. Solid with Reduce Transparency or Increase Contrast, and the latter adds an edge.
+struct GlassBack<S: InsettableShape>: View {
+    let shape: S
+    var fill: Color = Theme.glass
+    var highlighted = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let solid = reduceTransparency || contrast == .increased
+        shape.fill(highlighted ? Theme.spotSoft : solid ? Color(hex: 0xfffcf9) : fill)
+            .overlay(shape.strokeBorder(contrast == .increased ? Theme.ink2 : Color.clear))
+    }
+}
+
+/// Behind a whole tile. macOS sends clicks on see-through parts of a window (alpha under 0.05)
+/// to whatever is below it, so the gaps in a tile need this faint fill to be clickable.
+private struct TileBack: View {
+    let pressed: Bool
+    let hover: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(pressed ? 0.4 : hover ? 0.25 : 0.06))
+    }
+}
+
+/// Edits a group's name in its tile. Return or clicking away saves; Esc cancels.
+private struct RenameField: View {
+    let group: StageGroup
+    let controller: StageController
+    let model: StripModel
+    @State private var draft: String
+    @State private var done = false
+    @FocusState private var focused: Bool
+
+    init(group: StageGroup, controller: StageController, model: StripModel) {
+        self.group = group
+        self.controller = controller
+        self.model = model
+        _draft = State(initialValue: group.name)
+    }
+
+    var body: some View {
+        TextField("Group name", text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 11, weight: .semibold))
+            .focused($focused)
+            .onSubmit {
+                finish(save: true)
+                StripManager.shared.releaseKeyboard()
+            }
+            .onExitCommand {
+                finish(save: false)
+                StripManager.shared.releaseKeyboard()
+            }
+            .onChange(of: focused) { _, now in if !now { finish(save: true) } }
+            .onDisappear { finish(save: true) }
+            .task {
+                StripManager.shared.takeKeyboard()
+                focused = true
+            }
+    }
+
+    private func finish(save: Bool) {
+        guard !done else { return }
+        done = true
+        if save, draft != group.name { controller.rename(group.id, to: draft) }
+        if model.renaming == group.id { model.renaming = nil }
+    }
+}
+
+/// VoiceOver sees a tile as one button; while renaming it opens up so the field can be reached.
+private struct GroupAccess: ViewModifier {
+    let group: StageGroup
+    let label: String
+    let renaming: Bool
+    let controller: StageController
+    let model: StripModel
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: renaming ? .contain : .ignore)
+            .accessibilityLabel(label)
+            .accessibilityHint("Brings this group on stage")
+            .accessibilityAddTraits(renaming ? [] : .isButton)
+            .accessibilityAction { StripManager.shared.open(group.id) }
+            .accessibilityAction(named: "Add to stage") { StripManager.shared.open(group.id, add: true) }
+            .accessibilityAction(named: "Rename") { model.renaming = group.id }
+            .accessibilityAction(named: "Close group") { controller.closeGroup(group.id) }
+    }
+}
+
+private extension StageController {
+    func spokenLabel(_ group: StageGroup, number: Int) -> String {
+        StripSpeech.label(name: group.name, number: number, apps: windows(of: group).map { $0.snapshot.appName },
+                          fullScreen: hasFullscreen(group))
+    }
+}
+
 /// A window preview: the ScreenCaptureKit thumbnail, or an app icon tile without it.
 struct WindowPreview: View {
     let window: TrackedWindow
-    @ObservedObject var thumbnails: Thumbnails
+    @ObservedObject var thumbnail: Thumbnail
+    @ObservedObject var prefs = Preferences.shared
     /// SO-110: private windows show only their icon while Meeting mode is on.
     @ObservedObject var meeting = MeetingMode.shared
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        ZStack {
-            if !meeting.hides(window), let img = thumbnails.image(for: window.id) {
-                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                LinearGradient(colors: [Color(hex: 0xfffdfb), Color(hex: 0xf5f1ec)], startPoint: .top, endPoint: .bottom)
-                if let icon = window.app?.icon {
-                    Image(nsImage: icon).resizable().frame(width: 40, height: 40)
-                }
+        let picture = prefs.livePreviews && !meeting.hides(window) ? thumbnail.image : nil
+        // The picture is an overlay so a tall or very wide window can't stretch the tile.
+        LinearGradient(colors: [Color(hex: 0xfffdfb), Color(hex: 0xf5f1ec)], startPoint: .top, endPoint: .bottom)
+        .overlay {
+            if picture == nil, let icon = window.app?.icon {
+                Image(nsImage: icon).resizable().frame(width: 40, height: 40)
             }
+        }
+        .overlay(alignment: .top) {
+            if let picture { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
         }
         .overlay(alignment: .bottom) {
             if meeting.hides(window) {
-                Text("Private").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.ink3).padding(.bottom, 4)
+                Text("Private").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.bottom, 4)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(contrast == .increased ? Theme.ink2 : Theme.line))
         .shadow(color: Color(hex: 0x7a4a2a, alpha: 0.18), radius: 8, y: 4)
     }
 }
@@ -230,17 +351,27 @@ struct CompactTile: View {
     /// SO-034: a preview popover after a short hover.
     @State private var preview = false
     @State private var hoverWork: DispatchWorkItem?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let icons = controller.appIcons(of: group)
+        let pressed = model.pressed == group.id
+        let scale: CGFloat = pressed && !reduceMotion ? 0.95 : 1
         VStack(spacing: 2) {
             HStack(spacing: -6) {
                 ForEach(Array(icons.enumerated()), id: \.offset) { _, i in Image(nsImage: i).resizable().frame(width: 26, height: 26) }
             }
-            if number <= 9 { Text("⌥\(number)").font(Theme.mono).foregroundStyle(Theme.ink3) }
+            if number <= 9 { Text("⌥\(number)").font(Theme.mono).foregroundStyle(Theme.ink) }
         }
         .frame(width: 56, height: 56)
-        .background(RoundedRectangle(cornerRadius: 12).fill(hover ? Theme.spotSoft : Theme.glass))
+        .accessibilityHidden(true)
+        .background(GlassBack(shape: RoundedRectangle(cornerRadius: 12), highlighted: hover || pressed))
+        .scaleEffect(scale)
+        .overlay {
+            if model.renaming == group.id {
+                RenameField(group: group, controller: controller, model: model).frame(width: 76).fixedSize()
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if controller.hasFullscreen(group) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -271,14 +402,24 @@ struct CompactTile: View {
         .popover(isPresented: $preview, arrowEdge: popoverEdge) {
             CompactPreview(group: group, controller: controller)
         }
+        .contentShape(Rectangle())
         .onTapGesture {
+            hoverWork?.cancel()
             preview = false
             // SO-025: ⌥-click adds the group to the stage, like Stage Manager's shift-click.
-            if NSEvent.modifierFlags.contains(.option) { controller.addToStage(group.id) } else { controller.switchTo(group.id) }
+            StripManager.shared.open(group.id, add: NSEvent.modifierFlags.contains(.option))
         }
-        .contextMenu { GroupMenu(group: group, controller: controller, rename: {}) }
+        .contextMenu {
+            GroupMenu(group: group, controller: controller, rename: {
+                hoverWork?.cancel()
+                preview = false
+                model.renaming = group.id
+            })
+        }
         .tileDragAndDrop(group, model: model, controller: controller)
         .help("\(group.name) · ⌥-click to add to the stage")
+        .modifier(GroupAccess(group: group, label: controller.spokenLabel(group, number: number),
+                              renaming: model.renaming == group.id, controller: controller, model: model))
     }
 }
 
@@ -307,15 +448,15 @@ struct CompactPreview: View {
                 Text(group.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)
                 Text(windows.count == 1 ? "1 window" : "\(windows.count) windows")
-                    .font(.system(size: 11)).foregroundStyle(Theme.ink3)
+                    .font(.system(size: 11)).foregroundStyle(Theme.ink2)
             }
             if windows.isEmpty {
-                Text("Empty").font(.caption).foregroundStyle(Theme.ink3)
+                Text("Empty").font(.caption).foregroundStyle(Theme.ink2)
             } else {
                 HStack(spacing: 8) {
                     ForEach(windows.prefix(3), id: \.id) { w in
                         VStack(spacing: 4) {
-                            WindowPreview(window: w, thumbnails: controller.thumbnails).frame(width: 132, height: 84)
+                            WindowPreview(window: w, thumbnail: controller.thumbnails.thumbnail(for: w.id)).frame(width: 132, height: 84)
                             Text(w.title.isEmpty ? w.snapshot.appName : w.title)
                                 .font(.system(size: 10.5)).foregroundStyle(Theme.ink2).lineLimit(1).frame(width: 132)
                         }
@@ -333,7 +474,7 @@ struct FullscreenBadge: View {
     var body: some View {
         Text("Full screen")
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(Theme.spot)
+            .foregroundStyle(Theme.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill(Theme.spotSoft))
             .overlay(Capsule().strokeBorder(Theme.spot.opacity(0.35)))
@@ -346,7 +487,7 @@ struct NumberBadge: View {
     var body: some View {
         Text("⌥\(number)")
             .font(Theme.mono.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill(Theme.spot))
             .offset(x: -4, y: -6)
@@ -359,10 +500,10 @@ struct NewGroupSlot: View {
     var body: some View {
         if model.dragging {
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(model.dropOnNew ? Theme.spot : Theme.ink3, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                .strokeBorder(model.dropOnNew ? Theme.spot : Theme.ink3, style: StrokeStyle(lineWidth: 2, dash: model.dropOnNew ? [] : [6, 4]))
                 .frame(width: 150, height: 60)
-                .overlay(Text("+ New group").font(.system(size: 12, weight: .semibold)).foregroundStyle(model.dropOnNew ? Theme.spot : Theme.ink2))
-                .background(Theme.glass.clipShape(RoundedRectangle(cornerRadius: 10)))
+                .overlay(Text("+ New group").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink))
+                .background(GlassBack(shape: RoundedRectangle(cornerRadius: 10)))
                 .background(GeometryReader { geo in
                     Color.clear.preference(key: NewSlotFrameKey.self, value: geo.frame(in: .named("strip")))
                 })
@@ -412,7 +553,7 @@ struct ReorderDrop: DropDelegate {
         guard let moving = model.reordering, moving != target,
               let from = controller.desk.groups.firstIndex(where: { $0.id == moving }),
               let to = controller.desk.groups.firstIndex(where: { $0.id == target }) else { return }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+        withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
             controller.reorder(from: from, to: to)
         }
     }
@@ -449,27 +590,36 @@ struct NewSlotFrameKey: PreferenceKey {
 /// SO-024: filters the strip by group or app name. Esc clears it.
 struct StripSearchField: View {
     @Binding var text: String
+    /// Return opens the first match.
+    let openFirst: () -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.ink3)
-            TextField("Find a group", text: $text)
+            Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.ink2)
+                .accessibilityHidden(true)
+            TextField("Find a group", text: $text, prompt: Text("Find a group").foregroundStyle(Theme.ink2))
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.ink)
                 .focused($focused)
-                .onExitCommand { text = ""; focused = false }
+                .onSubmit(openFirst)
+                .onExitCommand {
+                    text = ""
+                    focused = false
+                    StripManager.shared.releaseKeyboard()
+                }
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.ink3)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.ink2)
                 }
                 .buttonStyle(.plain)
                 .help("Clear")
+                .accessibilityLabel("Clear")
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(Capsule().fill(Theme.glass))
+        .background(GlassBack(shape: Capsule(), fill: Color(hex: 0xfffcf9, alpha: 0.94)))
         .overlay(Capsule().strokeBorder(focused ? Theme.spot : Theme.line))
     }
 }
