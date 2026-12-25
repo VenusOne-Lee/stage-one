@@ -636,6 +636,23 @@ class Suite:
             raise Failed("expected Beta 1 as text and a picture, actual %s: %s" % (kinds, result["content"][0].get("text", "")[:200]))
         return "an agent gets the text and picture of the stage"
 
+    def bar_finds_text(self):
+        """SO-143: types into the real command bar and picks the first row."""
+        self.reset("E2E Gamma")
+        query, group = ("end-to-end test", "TextEdit") if "TextEdit" in self.groups else ("beta 1", "E2E Beta")
+        for step in ("key code 49 using control down", 'keystroke "%s"' % query, "key code 36"):
+            code, _, err = self.mac.run(["osascript", "-e", 'tell application "System Events" to ' + step])
+            if code != 0:
+                raise Failed("could not press keys on this machine: %s" % err)
+            if step.startswith("keystroke"):
+                self.mac.screenshot("command-bar")
+            time.sleep(0.7)
+        self.expect_stage(group)
+        front = self.mac.probe("front")["pid"]
+        if front != self.groups[group][0].pid:
+            raise Failed("expected the window's app in front, actual pid %s" % front)
+        return "“%s” brought “%s” forward" % (query, group)
+
     def pause_restores(self):
         self.reset("E2E Beta")
         parked = sum(self.is_parked(f) for f in self.frames().values() if f)
@@ -789,6 +806,7 @@ class Suite:
             ("find sees text in parked windows", self.find_text),
             ("a frozen app doesn't stall reading", self.frozen_app_context),
             ("an agent can read a stage", self.agent_reads),
+            ("the command bar finds text in a parked window", self.bar_finds_text),
             ("pause restores all windows", self.pause_restores),
             ("resume works", self.resume_works),
             ("restoring a scene regroups windows", self.scene_regroups),

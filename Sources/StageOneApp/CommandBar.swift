@@ -5,21 +5,25 @@ import WindowKit
 
 /// SO-080: the command bar (⌃Space by default, changeable in Settings › Shortcuts).
 /// Fuzzy search across groups, scenes, layouts, rewind points, rules and every window
-/// title. ↑ ↓ move, Enter runs, Esc or clicking away closes.
+/// title, plus the text inside windows on every stage (SO-143). ↑ ↓ move, Enter runs, Esc or clicking away closes.
 @MainActor
 enum CommandBar {
     private static var panel: CommandBarPanel?
+    private static var model: CommandBarModel?
 
     static func show() {
         if let p = panel, p.isVisible { p.close(); return }   // the hotkey toggles
+        let m = CommandBarModel(items: items())
         let p = CommandBarPanel {
-            CommandBarView(items: CommandBar.items(), run: { item in
+            CommandBarView(model: m, run: { item in
                 CommandBar.panel?.close()
                 CommandBar.run(item.action)
             }, close: { CommandBar.panel?.close() })
         }
+        p.onClose = { m.stop() }
         panel = p
         p.present()
+        m.readWindows()
     }
 
     /// Everything the bar can do right now, in the prototype's order.
@@ -110,9 +114,62 @@ enum CommandBar {
     }
 }
 
+/// What the bar shows. Window text is read each time the bar opens and dropped when it
+/// closes: nothing is kept on disk, and nothing is read in the background.
+@MainActor
+final class CommandBarModel: ObservableObject {
+    private let items: [PaletteItem]
+    private var windows: [ReadWindow] = []
+    private var reading: Task<Void, Never>?
+    @Published private(set) var rows: [PaletteItem]
+    @Published private(set) var isReading = false
+    @Published var selection = 0
+    @Published var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            selection = 0
+            refresh()
+        }
+    }
+
+    init(items: [PaletteItem]) {
+        self.items = items
+        rows = Palette.filter(items, query: "")
+    }
+
+    var selected: PaletteItem? { rows.indices.contains(selection) ? rows[selection] : nil }
+
+    func move(_ delta: Int) { selection = Palette.move(selection, by: delta, count: rows.count) }
+
+    func readWindows() {
+        let reads = CommandRouter.readWindows()
+        guard !reads.isEmpty else { return }
+        isReading = true
+        reading = Task { [weak self] in
+            for read in reads {
+                let window = await read.value
+                guard let self, !Task.isCancelled else { return }
+                self.windows.append(window)
+                if !self.query.isEmpty { self.refresh() }
+            }
+            self?.isReading = false
+        }
+    }
+
+    func stop() {
+        reading?.cancel()
+        reading = nil
+        windows = []
+        isReading = false
+    }
+
+    private func refresh() { rows = Palette.search(items, windows: windows, query: query) }
+}
+
 /// A borderless glass bar near the top of the screen that closes when it loses focus.
 final class CommandBarPanel: NSPanel, NSWindowDelegate {
     static let width: CGFloat = 600
+    var onClose: (() -> Void)?
 
     init<Content: View>(@ViewBuilder content: () -> Content) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 420),
@@ -152,53 +209,49 @@ final class CommandBarPanel: NSPanel, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }
+    func windowWillClose(_ notification: Notification) { onClose?() }
 }
 
 struct CommandBarView: View {
-    let items: [PaletteItem]
+    @ObservedObject var model: CommandBarModel
     var run: (PaletteItem) -> Void
     var close: () -> Void
-    @State private var query = ""
-    @State private var selection = 0
     @FocusState private var focused: Bool
-
-    private var shown: [PaletteItem] { Palette.filter(items, query: query) }
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Switch group, restore a scene, arrange…", text: $query)
+            TextField("Switch group, restore a scene, find text…", text: $model.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 18))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
                 .focused($focused)
-                .onChange(of: query) { selection = 0 }
-                .onSubmit { if shown.indices.contains(selection) { run(shown[selection]) } }
-                .onKeyPress(.downArrow) { selection = Palette.move(selection, by: 1, count: shown.count); return .handled }
-                .onKeyPress(.upArrow) { selection = Palette.move(selection, by: -1, count: shown.count); return .handled }
+                .onSubmit { if let item = model.selected { run(item) } }
+                .onKeyPress(.downArrow) { model.move(1); return .handled }
+                .onKeyPress(.upArrow) { model.move(-1); return .handled }
                 .onExitCommand(perform: close)
             Rectangle().fill(Theme.line).frame(height: 1)
-            if shown.isEmpty {
-                Text("No match").font(.system(size: 13.5)).foregroundStyle(Theme.ink3)
+            if model.rows.isEmpty {
+                Text(model.isReading ? "Looking inside windows…" : "No match").font(.system(size: 13.5)).foregroundStyle(Theme.ink3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18).padding(.vertical, 14)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            ForEach(Array(shown.enumerated()), id: \.offset) { i, item in
-                                row(item, on: i == selection)
+                            ForEach(Array(model.rows.enumerated()), id: \.offset) { i, item in
+                                row(item, on: i == model.selection)
                                     .id(i)
                                     .contentShape(Rectangle())
                                     .onTapGesture { run(item) }
-                                    .onHover { if $0 { selection = i } }
+                                    .onHover { if $0 { model.selection = i } }
                             }
                         }
                         .padding(6)
                     }
                     .frame(maxHeight: 340)
-                    .onChange(of: selection) { proxy.scrollTo(selection) }
+                    .onChange(of: model.selection) { proxy.scrollTo(model.selection) }
                 }
             }
         }

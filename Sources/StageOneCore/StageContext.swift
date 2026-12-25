@@ -189,9 +189,9 @@ public enum TextFinder {
     }
 
     /// A hit for this window, checking the title, path, address and text in that order.
-    public static func hit(_ query: String, in w: WindowContext, group: String) -> FindHit? {
+    public static func hit(_ query: String, in w: WindowContext, group: String, radius: Int = 60) -> FindHit? {
         for field in [w.title, w.path, w.url, w.text].compactMap({ $0 }) {
-            if let s = snippet(of: query, in: field) { return FindHit(group: group, app: w.app, title: w.title, snippet: s) }
+            if let s = snippet(of: query, in: field, radius: radius) { return FindHit(group: group, app: w.app, title: w.title, snippet: s) }
         }
         return nil
     }
