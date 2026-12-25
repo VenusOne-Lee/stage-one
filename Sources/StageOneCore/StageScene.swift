@@ -182,12 +182,12 @@ public struct StageScene: Codable, Sendable, Equatable, Identifiable {
     public func encoded() throws -> Data { try StageScene.encoder().encode(self) }
     public static func decode(_ data: Data) throws -> StageScene { try decoder().decode(StageScene.self, from: data) }
 
-    /// A structural fingerprint ignoring time, used for "· edited" and snapshot dedupe.
+    /// A structural fingerprint ignoring time and stacking order, used for "· edited" and snapshot dedupe.
     public func fingerprint() -> String {
         groups.map { g in
             g.name + "|" + g.layout.rawValue + "|" + g.windows.map { w in
                 w.bundleId + ":" + w.title + ":" + w.frame.map { String(Int($0 / 4)) }.joined(separator: ",")
-            }.joined(separator: ";")
+            }.sorted().joined(separator: ";")
         }.joined(separator: "\n") + "#\(active)"
     }
 
