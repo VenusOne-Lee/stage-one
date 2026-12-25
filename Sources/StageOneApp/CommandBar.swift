@@ -28,7 +28,7 @@ enum CommandBar {
         var out: [PaletteItem] = []
         let groups = c.desk.groups
         for (i, g) in groups.enumerated() {
-            out.append(PaletteItem(.group, g.name, hint: i < 9 ? "⌥\(i + 1)" : "", action: .switchGroup(g.id)))
+            out.append(PaletteItem(.group, g.name, hint: Preferences.shared.groupKeyHint(i + 1) ?? "", action: .switchGroup(g.id)))
         }
         let store = SceneStore.shared
         store.reload()
