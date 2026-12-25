@@ -116,9 +116,9 @@ final class SwitchingTests: XCTestCase {
         d.activeID = b.id
         XCTAssertTrue(d.close(b.id))
         XCTAssertEqual(d.activeID, c.id)
-        XCTAssertEqual(d.active?.windowIDs, [3, 2])
+        XCTAssertEqual(d.active?.windowIDs, [2, 3], "windows that were on stage stay in front")
         XCTAssertTrue(d.close(d.groups[0].id))
-        XCTAssertEqual(d.active?.windowIDs, [3, 2, 1])
+        XCTAssertEqual(d.active?.windowIDs, [2, 3, 1])
         XCTAssertFalse(d.close(c.id), "the last group stays")
         XCTAssertEqual(d.groups.count, 1)
     }
