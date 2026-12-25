@@ -30,6 +30,7 @@ enum Features {
     }
 
     static func stop() {
+        SessionAutosave.uninstall()  // first: it saves the desk as it is now
         GroupHotKeys.shared.uninstall()
         LayoutHotKeys.shared.uninstall()
         DragToGroup.shared.uninstall()

@@ -40,21 +40,24 @@ final class StageController: ObservableObject {
     func start() {
         guard !started, Permissions.accessibility else { return }
         started = true
-        inventory.onChange = { [weak self] in self?.inventoryChanged() }
+        inventory.onChange = nil  // set below, once the desk is ready for this login's windows
         inventory.onEvent = { [weak self] e in self?.handle(e) }
         inventory.floatingBundleIDs = Uncooperative.floating(prefs.appExceptions)
         inventory.start()
         parking.reconcile(with: inventory)
-        let stale = desk.groups.isEmpty || desk.groups.allSatisfy({ $0.windowIDs.allSatisfy { !inventory.aliveIDs.contains($0) } })
-        if !stale { desk.dropEmptyGroups() }
+        let newLogin = !SessionRestore.sameLogin
+        let stale = newLogin || desk.groups.isEmpty || desk.groups.allSatisfy({ $0.windowIDs.allSatisfy { !inventory.aliveIDs.contains($0) } })
+        if newLogin { spaceDesks = SpaceDesks(); spaceKey = nil }
         if stale {
             desk = Desk()
-            importWindowsByApp()
-            // After a restart window ids are new: bring back the last session by identity.
-            if let last = SessionAutosave.lastSession(), !inventory.windows.isEmpty {
-                SceneRestore.restore(last, undoable: false, relaunch: false, quiet: true)
-                Preferences.shared.currentScene = nil
-            }
+            if !SessionRestore.shared.begin() { importWindowsByApp() }
+        } else {
+            desk.dropEmptyGroups()
+            SessionRestore.shared.resume()
+        }
+        inventory.onChange = { [weak self] in
+            SessionRestore.shared.windowsChanged()
+            self?.inventoryChanged()
         }
         inventoryChanged()
         enforceStage()
@@ -373,7 +376,7 @@ final class StageController: ObservableObject {
         switch e {
         case .focused(let id):
             // Clicking a parked app's Dock icon or ⌘-tabbing to it brings its group on stage.
-            if !switching, let g = desk.group(containing: id), g.id != desk.activeID, parking.isParked(id) {
+            if !switching, !SessionRestore.shared.ignoresFocus, let g = desk.group(containing: id), g.id != desk.activeID, parking.isParked(id) {
                 switchTo(g.id)
             }
         case .appTerminated:
