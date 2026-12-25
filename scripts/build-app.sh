@@ -75,6 +75,10 @@ if ! grep -q "@executable_path/../Frameworks" <<< "$RPATHS"; then
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/StageOne"
 fi
 
+# iCloud Drive (Documents, Desktop) and Finder add extended attributes such as tags, which
+# codesign rejects ("resource fork, Finder information, or similar detritus not allowed").
+xattr -cr "$APP"
+
 # Sign inside out (no --deep): Sparkle's helpers, the framework, the CLI, then the app.
 sign_flags=(--force --sign "$SIGN_IDENTITY")
 if [ "$DEVELOPER_ID" = "1" ]; then sign_flags+=(--options runtime --timestamp); fi
