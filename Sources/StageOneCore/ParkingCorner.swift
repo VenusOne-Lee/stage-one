@@ -9,8 +9,9 @@ import CoreGraphics
 public enum ParkingCorner: Sendable, CaseIterable {
     case bottomRight, bottomLeft
 
-    /// How far macOS may nudge a window up from its corner.
-    static let nudge: CGFloat = 40
+    /// How far macOS may nudge a window up from its corner. It keeps the title bar on screen, and
+    /// a title bar with a toolbar is tall: Finder's ends up 52pt above the edge.
+    static let nudge: CGFloat = 160
     /// A strip this thin counts as hidden.
     static let hidden: CGFloat = 4
 

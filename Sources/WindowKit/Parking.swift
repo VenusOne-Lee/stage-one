@@ -186,14 +186,15 @@ public final class Parking {
         NSRunningApplication(processIdentifier: snapshot.pid)?.bundleIdentifier == snapshot.bundleID
     }
 
-    /// Brings every parked window back (Quit, Pause, crash recovery). Records of windows that
-    /// can't be reached right now stay on disk for the watchdog or the next start.
+    /// Brings every parked window back (Quit, Pause, crash recovery), also those on another Space.
+    /// A window that didn't come back keeps its record for the watchdog or the next start.
     public func unparkAll(in inventory: WindowInventory) {
         mover.finishAll()
         for (id, rec) in records {
-            if let w = inventory[id] {
+            if inventory.isFullscreen(id) { continue }  // it returns to the corner when it leaves full screen
+            if let w = inventory.reachable(id) {
                 mover.setFrame(w, Self.reachable(rec.frame))
-                records[id] = nil
+                if let now = w.liveFrame(), !Self.looksParked(now) { records[id] = nil }
             } else if !inventory.aliveIDs.contains(id), Self.isRunning(rec.snapshot) {
                 records[id] = nil
             }

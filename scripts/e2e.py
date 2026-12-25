@@ -324,7 +324,7 @@ class Suite:
             "Alpha": ["--window", "Alpha 1|%g,%g,400,300" % (left + 30, y + 30),
                       "--window", "Alpha 2|%g,%g,420,320" % (left + 150, y + 110),
                       "--extra", "Alpha 3|%g,%g,380,280" % (left + 80, y + 70)],
-            "Beta": ["--window", "Beta 1|%g,%g,500,360" % (left + 90, y + 60)],
+            "Beta": ["--toolbar", "yes", "--window", "Beta 1|%g,%g,500,360" % (left + 90, y + 60)],
             # Opens across the lane on purpose, and moves back into it on SIGUSR2.
             "Gamma": ["--window", "Gamma 1|%g,%g,440,300" % (x + 20, y + 50),
                       "--window", "Gamma 2|%g,%g,360,260" % (left + 200, y + 180),
@@ -635,6 +635,11 @@ class Suite:
 
     def clean_quit(self):
         self.reset("E2E Gamma")
+        # Text in both, so a wrong count or a scene that is gone shows up.
+        status = self.command("status")
+        total = sum(g["windows"] for g in self.list_groups() or [])
+        if "with %d window" % total not in status:
+            raise Failed("expected `stage status` to count %d windows, actual “%s”" % (total, status))
         self.before_quit = {g["name"]: g["windows"] for g in self.list_groups() or []}
         pid = self.stage_one_pid()
         if pid is None:
@@ -661,6 +666,9 @@ class Suite:
         after = {g["name"]: g["windows"] for g in self.list_groups() or []}
         if after != before:
             raise Failed("expected %s, actual %s" % (before, after))
+        active = [g["name"] for g in self.list_groups() or [] if g["active"]]
+        if active != ["E2E Gamma"]:
+            raise Failed("expected “E2E Gamma” on stage as before the quit, actual %s" % active)
         for group in self.groups:
             self.command("group", group)
             self.expect_stage(group)
@@ -682,6 +690,35 @@ class Suite:
             raise Failed("after kill -9 (watchdog %s): %s" % ("was running" if watched else "was NOT running", "; ".join(bad)))
         return "%d parked windows back in %.2fs" % (parked, took)
 
+    def strays_rescued(self):
+        """Windows left in the parking corner, with nothing on disk about them."""
+        self.reset("E2E Gamma")
+        strays = [w for w in self.others("E2E Gamma") if w.pid == self.helper_pid["Beta"]]
+        pid = self.stage_one_pid()
+        if pid is None:
+            raise Failed("expected Stage One running, actual not running")
+        self.mac.run(["pkill", "-9", "-f", "stage watchdog --pid %d" % pid])
+        self.mac.kill(pid, signal.SIGKILL)
+        self.wait(lambda: not self.mac.stage_one_pids(), 3, step=0.1)
+        time.sleep(1)
+        now = self.frames()
+        if not strays or not all(self.is_parked(now[w.id]) for w in strays):
+            raise Failed("expected the test to leave windows in the corner, actual %s (test problem)"
+                         % [show(now[w.id]) for w in strays])
+        left_at = ", ".join(show(now[w.id]) for w in strays)
+        os.remove(os.path.expanduser("~/Library/Application Support/StageOne/parked.json"))
+        for w in self.all_windows():
+            w.expected = None  # their own places are lost; they only have to be back in view
+        self.start_stage_one()
+        for group in self.groups:
+            self.command("group", group)
+            self.expect_stage(group)
+        self.stop_stage_one()
+        bad, _ = self.settle(self.all_windows(), [])
+        if bad:
+            raise Failed("after quitting: %s" % "; ".join(bad))
+        return "left at %s, back in view, and still there after a quit" % left_at
+
     # Reporting
 
     def scenarios(self):
@@ -700,6 +737,7 @@ class Suite:
             ("clean quit restores all windows", self.clean_quit),
             ("relaunch keeps groups", self.relaunch_keeps_groups),
             ("kill -9 restores all windows", self.kill_restores),
+            ("windows left in the corner are rescued", self.strays_rescued),
         ]
 
     def record(self, name, ok, detail):

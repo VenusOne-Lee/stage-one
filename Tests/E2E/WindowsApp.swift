@@ -4,6 +4,7 @@
 //   --state <file>                  where to report the pid, window numbers and moves
 //   --window "<title>|x,y,w,h"      a window to open at launch (repeatable, first one in front)
 //   --extra "<title>|x,y,w,h"       a window to open on SIGUSR1
+//   --toolbar yes                   give windows a toolbar in their title bar, like Finder's
 //   --poke "x,y"                    where SIGUSR2 moves the first window
 //
 // Frames use the top-left global space, like the rest of the project.
@@ -28,6 +29,7 @@ final class WindowsApp: NSObject, NSApplicationDelegate {
     private var specs: [Spec] = []
     private var extra: Spec?
     private var poke: CGPoint?
+    private var toolbar = false
     private var stateFile = ""
     private var windows: [NSWindow] = []
     private var moves = 0
@@ -40,6 +42,7 @@ final class WindowsApp: NSObject, NSApplicationDelegate {
             switch args[i] {
             case "--state": stateFile = value
             case "--window": if let s = Spec(value) { specs.append(s) }
+            case "--toolbar": toolbar = value == "yes"
             case "--extra": extra = Spec(value)
             case "--poke":
                 let n = value.split(separator: ",").compactMap { Double($0) }
@@ -96,6 +99,10 @@ final class WindowsApp: NSObject, NSApplicationDelegate {
         label.font = NSFont.systemFont(ofSize: 28, weight: .bold)
         label.frame = NSRect(x: 20, y: 20, width: 340, height: 40)
         w.contentView?.addSubview(label)
+        if toolbar {
+            w.toolbar = NSToolbar(identifier: "e2e")
+            w.toolbarStyle = .unified
+        }
         w.setFrame(frame, display: true)
         w.makeKeyAndOrderFront(nil)
         return w

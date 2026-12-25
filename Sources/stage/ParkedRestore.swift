@@ -24,6 +24,12 @@ enum ParkedRestore {
 
     static var defaultFile: URL { IPC.supportDirectory.appendingPathComponent("parked.json") }
 
+    /// True when windows are still listed as parked.
+    static func hasWork(file: URL) -> Bool {
+        guard let data = try? Data(contentsOf: file), let entries = try? IPC.decode([Entry].self, data) else { return false }
+        return !entries.isEmpty
+    }
+
     /// Restores what it can. Entries whose window can't be found are written back so the next
     /// launch of the app can still reconcile them; the file is deleted once nothing is left.
     /// Returns a one-line summary (empty when there was nothing to do).
@@ -49,7 +55,7 @@ enum ParkedRestore {
             let windows = axWindows(of: pid)
             var used = Set<Int>()
             for entry in group {
-                if let index = match(entry, in: windows, excluding: used) {
+                if let index = match(entry, in: windows, excluding: used), !isFullscreen(windows[index].element) {
                     used.insert(index)
                     setFrame(windows[index].element, entry.record.frame)
                     restored += 1
@@ -96,6 +102,12 @@ enum ParkedRestore {
         let title = entry.record.snapshot.title
         guard !title.isEmpty else { return nil }
         return windows.indices.first(where: { !used.contains($0) && windows[$0].id == nil && windows[$0].title == title })
+    }
+
+    /// A full screen window ignores moves now and goes back to its corner when it leaves full screen.
+    static func isFullscreen(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value) == .success && value as? Bool == true
     }
 
     /// Size, position, size: apps clamp a size that doesn't fit at the old position.
