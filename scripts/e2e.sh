@@ -27,12 +27,28 @@ collect() {
         screencapture -x "$RESULTS/final.png" || true
         cp "$HOME/Library/Application Support/StageOne/parked.json" "$RESULTS/" 2>/dev/null || true
         defaults export "$BUNDLE_ID" "$RESULTS/preferences.plist" || true
-        cp "$HOME/Library/Logs/DiagnosticReports/"*StageOne* "$RESULTS/" 2>/dev/null || true
+        # macOS writes a crash report some seconds after the crash.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            for reports in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+                sudo find "$reports" -name "*tage*One*.ips" -exec cp {} "$RESULTS/" \; 2>/dev/null || true
+            done
+            sudo chown -R "$USER" "$RESULTS" || true
+            ls "$RESULTS"/*.ips >/dev/null 2>&1 && break
+            sleep 2
+        done
         log show --last 8m --style compact \
             --predicate "process == \"StageOne\" OR process == \"stage\" OR (subsystem == \"com.apple.TCC\" AND eventMessage CONTAINS[c] \"StageOne\")" \
             > "$RESULTS/system.log" 2>&1 || true
         echo "== Stage One's own log"
         tail -40 "$HOME/Library/Application Support/StageOne/run.log" || true
+        for log in "$RESULTS"/stage-one-*.err.log; do
+            [ -s "$log" ] && echo "== $log" && tail -30 "$log"
+        done
+        echo "== Why it stopped, from the system log"
+        grep -iE "fatal error|uncaught|terminating app|sigtrap|sigabrt|sigsegv|overlapping accesses" "$RESULTS/system.log" | tail -20 || true
+        /usr/bin/log show --last 8m --style compact \
+            --predicate 'process == "launchd" AND eventMessage CONTAINS "StageOne" AND eventMessage CONTAINS "exited"' 2>/dev/null | tail -10 || true
+        ls "$RESULTS"/*.ips >/dev/null 2>&1 || { echo "No crash report. Reports on this machine:"; ls -t "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports | head -30; }
         for report in "$RESULTS"/*.ips; do
             [ -e "$report" ] && python3 scripts/e2e-crash.py "$report"
         done
