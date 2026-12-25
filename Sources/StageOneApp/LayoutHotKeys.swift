@@ -64,6 +64,7 @@ final class LayoutHotKeys {
         case .lastGroup: go(to: shared.history.last(in: c.desk) ?? c.desk.neighbour(1))
         case .moveToNewGroup: moveFocusedWindow(toGroup: nil)
         case .cycleWindows: cycleWindows()
+        case .groupApps: Panels.shared.show(.groupApps)
         }
     }
 

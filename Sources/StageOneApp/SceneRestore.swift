@@ -77,7 +77,7 @@ enum SceneRestore {
         scene.groups.map { g in
             // A group pinned to a display that isn't connected folds onto the others.
             let pinned = g.display.flatMap { Displays.screen(withID: $0) == nil ? nil : $0 }
-            return StageGroup(name: g.name, color: g.color, layout: g.layout, displayID: pinned)
+            return StageGroup(name: g.name, color: g.color, layout: g.layout, displayID: pinned, apps: g.apps)
         }
     }
 

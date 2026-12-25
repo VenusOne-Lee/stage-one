@@ -30,6 +30,8 @@ enum CommandBar {
         for (i, g) in groups.enumerated() {
             out.append(PaletteItem(.group, g.name, hint: Preferences.shared.groupKeyHint(i + 1) ?? "", action: .switchGroup(g.id)))
         }
+        out.append(PaletteItem(.group, "Group apps…", hint: LayoutShortcut.groupApps.shortcut(in: Preferences.shared.layoutShortcuts).display,
+                               action: .groupApps))
         let store = SceneStore.shared
         store.reload()
         for s in store.scenes {
@@ -85,6 +87,8 @@ enum CommandBar {
             if let snap = store.snapshots.first(where: { $0.date == date }), let scene = store.load(snap) {
                 store.go(to: scene, at: date)
             }
+        case .groupApps:
+            Panels.shared.show(.groupApps)
         case .openRules:
             Panels.shared.show(.rules)
         case .toggleMeetingMode:

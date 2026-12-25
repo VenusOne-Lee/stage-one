@@ -1,7 +1,7 @@
 import AppKit
 
 /// The panels the menu bar item, hotkeys and command bar can open.
-enum PanelKind { case saveScene, scenes, rewind, view, rules, commandBar }
+enum PanelKind { case saveScene, scenes, rewind, view, rules, commandBar, groupApps }
 
 /// One place to open panels. Features register a handler per kind; until one is
 /// registered, `show` says the panel is coming soon.
@@ -32,6 +32,7 @@ enum PanelKind { case saveScene, scenes, rewind, view, rules, commandBar }
         case .view: return "View"
         case .rules: return "Rules"
         case .commandBar: return "The command bar"
+        case .groupApps: return "Group apps"
         }
     }
 }

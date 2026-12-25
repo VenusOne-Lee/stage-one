@@ -255,7 +255,7 @@ final class SessionRestore {
         // Groups that never got a window have nothing to show.
         let unfilled = Set(left.compactMap { run.groupIDs[$0.group] })
         StageController.shared.mutateDesk { d in
-            d.groups.removeAll { unfilled.contains($0.id) && $0.windowIDs.isEmpty && $0.id != d.activeID }
+            d.groups.removeAll { unfilled.contains($0.id) && $0.windowIDs.isEmpty && !$0.isKept && $0.id != d.activeID }
         }
         let missing = left.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.window.bundleId) != nil }
             .map { (group: $0.group, window: $0.window) }

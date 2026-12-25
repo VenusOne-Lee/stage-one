@@ -25,6 +25,8 @@ public enum Command: Codable, Sendable, Equatable {
     case context(group: String?, copy: Bool)
     /// SO-142: text in any window on any stage.
     case find(String)
+    /// SO-160: puts open apps, by name, together in one new group.
+    case together(apps: [String], name: String?)
 
     /// Parses `stageone://<verb>?k=v` URLs (SO-101).
     public init?(url: URL) {

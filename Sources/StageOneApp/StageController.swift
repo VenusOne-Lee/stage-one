@@ -281,6 +281,7 @@ final class StageController: ObservableObject {
             return (w, layoutFrame?(id, target) ?? saved)
         }
         desk.activeID = groupID
+        desk.dropEmptied()
 
         let edge = prefs.stripEdge
         let glide: (CGRect) -> CGPoint = { final in
@@ -295,6 +296,7 @@ final class StageController: ObservableObject {
         }
         raiseActive()
         deskChanged()
+        offerToOpenApps(of: target)
     }
 
     /// Features hold off while windows move, and for a moment after, because the move events
@@ -326,10 +328,7 @@ final class StageController: ObservableObject {
             if let w = inventory[id] { parking.unpark(w) }
         }
         if let front = g.windowIDs.first(where: { inventory[$0] != nil }) { lastFocused[activeID] = front }
-        mutateDesk { d in
-            for id in g.windowIDs.reversed() { d.move(windowID: id, to: activeID) }
-            d.remove(groupID, mergingInto: activeID)
-        }
+        mutateDesk { $0.combine(groupID, into: activeID, apps: windowApps) }
         if desk.active?.layout != .free { LayoutService.arrangeActive() }
         raiseActive()
     }
@@ -413,7 +412,8 @@ final class StageController: ObservableObject {
 
     func move(window id: CGWindowID, to groupID: UUID) {
         guard desk.group(containing: id)?.id != groupID else { return }
-        mutateDesk { $0.move(windowID: id, to: groupID) }
+        // SO-160: a group holding several apps because the user put them there remembers them.
+        mutateDesk { $0.gather([id], into: groupID, apps: windowApps) }
         guard let w = inventory[id] else { return }
         if groupID != desk.activeID {
             capture([id])
@@ -430,8 +430,8 @@ final class StageController: ObservableObject {
         let name = id.flatMap { inventory[$0]?.snapshot.appName } ?? "New group"
         var gid = UUID()
         mutateDesk { d in
-            let g = d.addGroup(named: name, windowIDs: id.map { [$0] } ?? [])
-            gid = g.id
+            gid = d.addGroup(named: name).id
+            if let id { d.gather([id], into: gid, apps: windowApps) }
         }
         if let id, let w = inventory[id], gid != desk.activeID {
             capture([id])
@@ -551,6 +551,10 @@ final class StageController: ObservableObject {
     }
 
     func appIcons(of group: StageGroup, limit: Int = 2) -> [NSImage] {
+        // A kept group whose apps have quit still shows what it's for.
+        if group.isKept, group.windowIDs.isEmpty {
+            return (group.apps ?? []).prefix(limit).compactMap { Self.appIcon($0) }
+        }
         var seen = Set<pid_t>(), icons: [NSImage] = []
         for w in windows(of: group) where !seen.contains(w.pid) {
             seen.insert(w.pid)

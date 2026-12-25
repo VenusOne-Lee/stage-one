@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Panels.shared.handlers[.rewind] = { RewindPanel.show() }
         Panels.shared.handlers[.rules] = { RulesPanel.show() }
         Panels.shared.handlers[.commandBar] = { CommandBar.show() }
+        Panels.shared.handlers[.groupApps] = { GroupAppsPanel.show() }
         CommandRouter.setPaused = { $0 ? Engine.pause() : Engine.resume() }
         MenuBarController.shared.install()
         // "· edited" is tracked by SceneEdited (SO-053), which compares the desk with the scene.

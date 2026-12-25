@@ -13,6 +13,10 @@ final class NewWindowService {
     private var space: UInt64?
     private var recheckPending = false
 
+    /// SO-160: the app of every window, also those that can't be listed right now, and app names.
+    var windowApps: [CGWindowID: String] { arrivals.apps }
+    var appNames: [String: String] { arrivals.names }
+
     func start() {
         stop()
         arrivals = WindowArrivals(startedAt: Date(), loggedInAt: Self.loginTime())

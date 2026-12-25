@@ -56,12 +56,12 @@ public enum KeyNames {
 /// group ones, which share the storage and the conflict check.
 public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
     case leftHalf, rightHalf, fill, grid, commandBar, meetingMode, stageshot
-    case nextGroup, previousGroup, lastGroup, moveToNewGroup, cycleWindows
+    case nextGroup, previousGroup, lastGroup, moveToNewGroup, cycleWindows, groupApps
 
     /// The window layout shortcuts.
     public static let layouts: [LayoutShortcut] = [.leftHalf, .rightHalf, .fill, .grid]
     /// SO-155: moving between groups, and between the windows on stage.
-    public static let groups: [LayoutShortcut] = [.nextGroup, .previousGroup, .lastGroup, .moveToNewGroup, .cycleWindows]
+    public static let groups: [LayoutShortcut] = [.nextGroup, .previousGroup, .lastGroup, .moveToNewGroup, .cycleWindows, .groupApps]
 
     public var title: String {
         switch self {
@@ -77,6 +77,7 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .lastGroup: return "Last group"
         case .moveToNewGroup: return "Move window to a new group"
         case .cycleWindows: return "Next window on stage"
+        case .groupApps: return "Group apps"
         }
     }
 
@@ -104,6 +105,8 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .cycleWindows: return Shortcut(keyCode: 13, modifiers: m)
         // Next to ⌃⌥1 to ⌃⌥9, which move the window to an existing group. ⌃⌥N runs code in VS Code.
         case .moveToNewGroup: return Shortcut(keyCode: 29, modifiers: m)
+        // SO-160: A for apps.
+        case .groupApps: return Shortcut(keyCode: 0, modifiers: m)
         }
     }
 
