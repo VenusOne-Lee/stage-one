@@ -17,11 +17,13 @@ struct Stage: ParsableCommand {
           stage group 2
           stage layout halves
           stage export "Deep work" ~/Desktop
+          stage context --copy
+          stage find "invoice 2041"
         """,
         version: "0.1.0",
         subcommands: [
             List.self, Status.self, Save.self, Restore.self, GroupCommand.self, Layout.self,
-            Rewind.self, Export.self, Import.self, Pause.self, Resume.self, MCP.self,
+            Rewind.self, Export.self, Import.self, Pause.self, Resume.self, Context.self, Find.self, MCP.self,
             Watchdog.self,  // hidden: launched by the app (SO-131)
         ]
     )

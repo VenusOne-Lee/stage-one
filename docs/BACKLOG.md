@@ -356,7 +356,7 @@ Acceptance:
 Why: a stage is useful for its content, not only its frames.
 Acceptance:
 - [x] Reads a window's text through Accessibility, including scrolled-out text, its file path or URL and the selection, capped at 20,000 characters.
-- [x] Skips secure fields and every window on the private list; a hung app costs at most 250 ms.
+- [x] Skips secure fields and every window on the private list; an app that is already hung costs about 250 ms.
 ### SO-141 · Stageshot context card · P1 · M
 Why: hand a whole stage to any AI tool in one keystroke.
 Acceptance:
@@ -365,7 +365,7 @@ Acceptance:
 ### SO-142 · Agent bridge: context tools · P1 · S
 Why: Claude Code and Codex can see a stage without pasting.
 Acceptance:
-- [ ] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
+- [x] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
 ### SO-143 · Find inside windows in ⌘K · P1 · M
 Acceptance:
 - [ ] ⌘K matches text inside windows of every stage in under 300 ms on a warm index; picking a hit brings its stage and window forward.

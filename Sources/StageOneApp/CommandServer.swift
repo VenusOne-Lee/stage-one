@@ -70,6 +70,38 @@ final class CommandServer: @unchecked Sendable {
         return DispatchQueue.main.sync { MainActor.assumeIsolated { CommandRouter.run(command) } }
     }
 
+    /// SO-142: context and find read window text and pictures, which is async.
+    private static func readsWindows(_ c: Command) -> Bool {
+        switch c {
+        case .context, .find: return true
+        default: return false
+        }
+    }
+
+    /// Runs an async command on the main actor and waits here, off the main thread.
+    private static func runAndWait(_ command: Command) -> CommandReply {
+        let box = ReplyBox()
+        Task { @MainActor in box.set(await CommandRouter.runAsync(command)) }
+        return box.wait(seconds: 20) ?? .fail("Stage One took too long to read the windows.")
+    }
+
+    final class ReplyBox: @unchecked Sendable {
+        private let sem = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var reply: CommandReply?
+
+        func set(_ r: CommandReply) {
+            lock.lock(); reply = r; lock.unlock()
+            sem.signal()
+        }
+
+        func wait(seconds: Double) -> CommandReply? {
+            _ = sem.wait(timeout: .now() + seconds)
+            lock.lock(); defer { lock.unlock() }
+            return reply
+        }
+    }
+
     /// One yes/no answer, given on the main thread and awaited on the socket thread.
     final class Answer: @unchecked Sendable {
         private let sem = DispatchSemaphore(value: 0)
@@ -109,6 +141,8 @@ final class CommandServer: @unchecked Sendable {
         if let command = try? IPC.decode(Command.self, Data(data)) {
             if case .ask(let tool, let inner) = command {
                 reply = Self.confirmThenRun(tool: tool, inner)
+            } else if Self.readsWindows(command) {
+                reply = Self.runAndWait(command)
             } else {
                 reply = DispatchQueue.main.sync { MainActor.assumeIsolated { CommandRouter.run(command) } }
             }

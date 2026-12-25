@@ -16,6 +16,7 @@ final class StageshotService {
 
     func install() {
         uninstall()
+        Self.prune()
         guard Preferences.shared.stageshotDoubleTap else { return }
         // Global key monitors need Accessibility, which the engine already requires.
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
@@ -47,8 +48,7 @@ final class StageshotService {
         defer { busy = false }
         let started = Date()
         guard let card = await capture() else { return }
-        let sheet = card.windows.compactMap(\.imagePath).isEmpty ? nil : try? Data(contentsOf: folder(of: card).appendingPathComponent("sheet.png"))
-        Self.putOnClipboard(markdown: card.markdown(), png: sheet)
+        copy(card)
         NSLog("Stage One: stageshot of %d windows in %.0f ms", card.windows.count, Date().timeIntervalSince(started) * 1000)
         showToast(for: card)
     }
@@ -99,6 +99,13 @@ final class StageshotService {
         try? card.markdown().write(to: dir.appendingPathComponent("stage.md"), atomically: true, encoding: .utf8)
         Self.prune()
         return card
+    }
+
+    /// Puts a captured card on the clipboard: Markdown plus the picture sheet.
+    func copy(_ card: StageContext) {
+        let sheet = card.windows.contains { $0.imagePath != nil }
+            ? try? Data(contentsOf: folder(of: card).appendingPathComponent("sheet.png")) : nil
+        Self.putOnClipboard(markdown: card.markdown(), png: sheet)
     }
 
     private func folder(of card: StageContext) -> URL {

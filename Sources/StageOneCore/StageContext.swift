@@ -163,3 +163,36 @@ public struct StageContext: Codable, Sendable, Equatable {
         return String(repeating: "`", count: max(3, longest + 1))
     }
 }
+
+/// SO-142: one place some text was found.
+public struct FindHit: Codable, Sendable, Equatable {
+    public var group: String
+    public var app: String
+    public var title: String
+    /// The match with some text around it, on one line.
+    public var snippet: String
+    public init(group: String, app: String, title: String, snippet: String) {
+        self.group = group; self.app = app; self.title = title; self.snippet = snippet
+    }
+}
+
+/// SO-142: finds text in a window's context, ignoring case and accents.
+public enum TextFinder {
+    /// The first match of `query` in `text`, with up to `radius` characters each side.
+    public static func snippet(of query: String, in text: String, radius: Int = 60) -> String? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let r = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
+        let start = text.index(r.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(r.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex
+        let body = text[start..<end].split(whereSeparator: \.isNewline).joined(separator: " ")
+        return (start > text.startIndex ? "…" : "") + body + (end < text.endIndex ? "…" : "")
+    }
+
+    /// A hit for this window, checking the title, path, address and text in that order.
+    public static func hit(_ query: String, in w: WindowContext, group: String) -> FindHit? {
+        for field in [w.title, w.path, w.url, w.text].compactMap({ $0 }) {
+            if let s = snippet(of: query, in: field) { return FindHit(group: group, app: w.app, title: w.title, snippet: s) }
+        }
+        return nil
+    }
+}
