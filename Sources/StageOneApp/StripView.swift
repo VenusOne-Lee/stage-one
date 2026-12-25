@@ -361,7 +361,7 @@ struct CompactTile: View {
             HStack(spacing: -6) {
                 ForEach(Array(icons.enumerated()), id: \.offset) { _, i in Image(nsImage: i).resizable().frame(width: 26, height: 26) }
             }
-            if number <= 9 { Text("⌥\(number)").font(Theme.mono).foregroundStyle(Theme.ink) }
+            if let key = Preferences.shared.groupKeyHint(number) { Text(key).font(Theme.mono).foregroundStyle(Theme.ink) }
         }
         .frame(width: 56, height: 56)
         .accessibilityHidden(true)
@@ -485,7 +485,7 @@ struct FullscreenBadge: View {
 struct NumberBadge: View {
     let number: Int
     var body: some View {
-        Text("⌥\(number)")
+        Text(Preferences.shared.groupKeyHint(number) ?? "\(number)")
             .font(Theme.mono.weight(.semibold))
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
