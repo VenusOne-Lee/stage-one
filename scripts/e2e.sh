@@ -31,6 +31,11 @@ collect() {
         log show --last 8m --style compact \
             --predicate "process == \"StageOne\" OR process == \"stage\" OR (subsystem == \"com.apple.TCC\" AND eventMessage CONTAINS[c] \"StageOne\")" \
             > "$RESULTS/system.log" 2>&1 || true
+        echo "== Stage One's own log"
+        tail -40 "$HOME/Library/Application Support/StageOne/run.log" || true
+        for report in "$RESULTS"/*.ips; do
+            [ -e "$report" ] && python3 scripts/e2e-crash.py "$report"
+        done
     fi
     exit "$status"
 }
