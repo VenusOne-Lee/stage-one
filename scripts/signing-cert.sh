@@ -52,7 +52,7 @@ CNF
     legacy=()
     # OpenSSL 3 defaults to ciphers that `security import` can't read.
     if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then legacy=(-legacy); fi
-    openssl pkcs12 -export "${legacy[@]}" -name "$NAME" -inkey "$DIR/key.pem" -in "$DIR/cert.pem" \
+    openssl pkcs12 -export ${legacy[@]+"${legacy[@]}"} -name "$NAME" -inkey "$DIR/key.pem" -in "$DIR/cert.pem" \
         -out "$DIR/stage-one-signing.p12" -passout "pass:$PASSWORD"
     rm -f "$DIR/key.pem" "$DIR/cert.cnf"
     echo "Created $DIR/stage-one-signing.p12"
