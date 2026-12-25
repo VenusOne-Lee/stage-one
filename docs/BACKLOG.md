@@ -385,6 +385,48 @@ Acceptance:
 Acceptance:
 - [ ] On macOS 26 with Apple Intelligence, suggests stage names and a one-line summary with Foundation Models; falls back to app and title heuristics.
 
+### E16 Better than Stage Manager (core reliability, from real complaints, 2026-12-25)
+### SO-150 · Restart really restores · P0 · M
+Why: Stage Manager forgets every group on a restart; Stage One overwrote its own last session while apps were still reopening.
+Acceptance:
+- [ ] After a restart or login, groups, names and frames come back as apps reopen their windows, however slowly; a half-restored desk never overwrites the last good session.
+### SO-151 · Switching you can trust · P0 · M
+Why: Stage Manager's animations feel slow and stages change when you didn't ask.
+Acceptance:
+- [ ] Switching keeps stacking order and focus, survives rapid switches, never strands a window, and closing a window never jumps to another stage by itself.
+### SO-152 · One frozen app never freezes the desk · P0 · M
+Why: window managers stall when any app stops answering.
+Acceptance:
+- [ ] Accessibility calls time out quickly, hung apps are skipped and retried, and minimised, hidden and dialog windows keep their group.
+### SO-153 · Displays and sleep · P0 · M
+Why: macOS shuffles windows after sleep or when a monitor reconnects.
+Acceptance:
+- [ ] Each display setup remembers its own arrangement; unplugging folds windows in, plugging back in or waking puts them back.
+### SO-154 · You choose where new windows open · P0 · S
+Why: Stage Manager puts every new app in its own stage, and Command+` can't reach the app's other windows.
+Acceptance:
+- [ ] A setting picks "this stage" or "its own stage" for newly opened apps; new windows of an app already on stage always stay on stage.
+### SO-155 · Full keyboard control · P0 · M
+Why: Apple gives stages no switching shortcuts.
+Acceptance:
+- [ ] Next, previous and last stage, move the window to a stage, and cycle the windows on stage, all changeable, with conflicts reported.
+### SO-156 · Dragging that behaves · P0 · M
+Why: dragging files and windows between stages is "whack-a-mole".
+Acceptance:
+- [ ] Windows drag onto a stage tile, a file held over a tile brings that stage forward, and snapping and the strip lane never fight the drag.
+### SO-157 · A strip that is smooth and accessible · P0 · M
+Why: the strip is the whole product, and it had no VoiceOver support.
+Acceptance:
+- [ ] VoiceOver reads and operates every tile, Reduce Motion and Increase Contrast are respected, and previews refresh without flicker or needless redraws.
+### SO-158 · Pause, resume and recover cleanly · P0 · S
+Why: hooks piled up after each pause, and a stopped app gave no reason.
+Acceptance:
+- [ ] Pausing and resuming any number of times leaves one of each hook; a second copy hands over to the first; an unexpected exit is logged, explained and offered a restart.
+### SO-159 · End-to-end test on a real macOS desktop · P0 · L
+Why: core window behaviour was never confirmed outside unit tests.
+Acceptance:
+- [ ] CI launches the app with real windows and checks grouping, switching, parking, pause, quit and crash recovery.
+
 ---
 
 ## 4. v0.1 test plan
