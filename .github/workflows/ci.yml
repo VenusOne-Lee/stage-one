@@ -38,6 +38,28 @@ jobs:
             dist/*.dmg
             dist/*.alfredworkflow
 
+  e2e:
+    # SO-159: the packaged app against real windows. The hosted runner has a logged-in desktop
+    # and SIP off, so the script can grant Accessibility there. It fails if it can't.
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: StageOne-dmg
+          path: e2e-app
+      - name: End-to-end test
+        timeout-minutes: 8
+        run: scripts/e2e.sh "$(ls e2e-app/*.dmg | head -1)"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results
+          path: e2e-results
+          if-no-files-found: warn
+
   raycast:
     # SO-093: the Raycast extension typechecks and builds.
     runs-on: ubuntu-latest
