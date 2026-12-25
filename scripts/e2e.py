@@ -142,6 +142,7 @@ class Suite:
         self.helper_pid = {}
         self.groups = {}  # group name -> its windows, as they should be
         self.notes = []
+        self.restored = 0  # when a scene was last restored
 
     # Waiting
 
@@ -587,6 +588,7 @@ class Suite:
             json.dump(scene, f)
         self.command("import", path)
         self.command("restore", "E2E regrouped")
+        self.restored = time.monotonic()
         listed = {g["name"]: g["windows"] for g in self.list_groups() or []}
         want = len(self.groups["E2E Alpha"]) + len(self.groups["E2E Beta"])
         if listed.get("Client work") != want or "E2E Beta" in listed:
@@ -617,6 +619,9 @@ class Suite:
         if not self.wait(lambda: [g["windows"] for g in self.list_groups() or [] if g["name"] == name] == [want - 1], 6, step=0.2):
             raise Failed("expected “%s” to drop the closed window, actual %s" % (name, self.list_groups()))
         os.remove(self.state_path("Beta"))
+        # For 8 seconds after a scene restore (the scenario before this one) the restore alone
+        # decides where windows go, so an app opened then stays on stage.
+        time.sleep(max(0, self.restored + 9 - time.monotonic()))
         self.mac.launch_windows_app("Beta", ["--state", self.state_path("Beta"), *self.plan["Beta"]])
         state = self.wait(lambda: self.state("Beta", 1), 15, step=0.1)
         if not state:
