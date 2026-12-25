@@ -76,7 +76,8 @@ final class StageshotService {
         guard !windows.isEmpty else { return card }
 
         // Text and pictures at the same time; each text read runs off the main actor.
-        async let pictures = Thumbnails.capture(ids: windows.map(\.id))
+        let ids = windows.map { $0.id }
+        async let pictures = Thumbnails.capture(ids: ids)
         let reads = windows.map { w in Task { await WindowText.read(w) } }
         var contexts: [WindowContext] = []
         for r in reads { contexts.append(await r.value) }
