@@ -30,7 +30,15 @@ macOS remembers the choice after that.
 TXT
 fi
 rm -f "$DMG"
-hdiutil create -volname "Stage One" -srcfolder "$STAGING" -ov -format UDZO "$DMG"
+# hdiutil can fail with "Resource busy" while the system still holds the temporary volume (seen
+# on CI runners), so try a few times. Any other persistent failure still fails the build.
+for attempt in 1 2 3 4 5; do
+    if hdiutil create -volname "Stage One" -srcfolder "$STAGING" -ov -format UDZO "$DMG"; then break; fi
+    if [ "$attempt" = 5 ]; then echo "error: hdiutil could not create $DMG" >&2; exit 1; fi
+    echo "hdiutil failed (attempt $attempt), trying again" >&2
+    rm -f "$DMG"
+    sleep $((attempt * 3))
+done
 rm -rf "$(dirname "$STAGING")"
 if [ "$SIGN_IDENTITY" != "-" ]; then
     codesign --force --sign "$SIGN_IDENTITY" --timestamp "$DMG"
