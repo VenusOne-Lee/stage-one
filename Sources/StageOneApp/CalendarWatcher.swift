@@ -17,7 +17,8 @@ final class CalendarWatcher {
     func requestAccess() async -> Bool {
         if Self.authorized { return true }
         return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
-            store.requestFullAccessToEvents { granted, _ in k.resume(returning: granted) }
+            // EventKit answers on its own queue, so the closure can't belong to the main actor.
+            store.requestFullAccessToEvents { @Sendable granted, _ in k.resume(returning: granted) }
         }
     }
 

@@ -44,9 +44,11 @@ final class SpotlightIndex {
             return CSSearchableItem(uniqueIdentifier: Self.prefix + s.name, domainIdentifier: Self.domain, attributeSet: a)
         }
         let index = CSSearchableIndex.default()
-        if !removed.isEmpty { index.deleteSearchableItems(withIdentifiers: removed) { _ in } }
+        // Core Spotlight answers on its own queue. Without @Sendable these closures would belong
+        // to the main actor, and Swift stops the app when they run anywhere else.
+        if !removed.isEmpty { index.deleteSearchableItems(withIdentifiers: removed) { @Sendable _ in } }
         // Re-indexing an identifier replaces its item.
-        index.indexSearchableItems(items) { error in
+        index.indexSearchableItems(items) { @Sendable error in
             if let error { NSLog("Stage One: Spotlight indexing failed: \(error)") }
         }
     }
