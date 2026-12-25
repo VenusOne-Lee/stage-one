@@ -23,6 +23,7 @@ enum Features {
         RuleService.shared.install()
         MeetingMode.shared.install()
         StageshotService.shared.install()
+        PasteShelfService.shared.install()
         DisplayWatcher.install()
         URLHandler.shared.install()
         LaneGuardService.shared.sweep(animated: false)
@@ -43,6 +44,7 @@ enum Features {
         RuleService.shared.uninstall()
         MeetingMode.shared.uninstall()
         StageshotService.shared.uninstall()
+        PasteShelfService.shared.uninstall()
         DisplayWatcher.uninstall()
     }
 }

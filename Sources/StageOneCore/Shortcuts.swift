@@ -55,7 +55,7 @@ public enum KeyNames {
 /// SO-042: the shortcuts that can be changed. SO-080 adds the command bar's and SO-155 the
 /// group ones, which share the storage and the conflict check.
 public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
-    case leftHalf, rightHalf, fill, grid, commandBar, meetingMode, stageshot
+    case leftHalf, rightHalf, fill, grid, commandBar, meetingMode, stageshot, pasteShelf
     case nextGroup, previousGroup, lastGroup, moveToNewGroup, cycleWindows, groupApps
 
     /// The window layout shortcuts.
@@ -72,6 +72,7 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .commandBar: return "Command bar"
         case .meetingMode: return "Meeting mode"
         case .stageshot: return "Stageshot"
+        case .pasteShelf: return "Paste shelf"
         case .nextGroup: return "Next group"
         case .previousGroup: return "Previous group"
         case .lastGroup: return "Last group"
@@ -94,6 +95,8 @@ public enum LayoutShortcut: String, Codable, Sendable, CaseIterable {
         case .meetingMode: return Shortcut(keyCode: 46, modifiers: m)
         // SO-141: ⌃⌥S copies the stage (double-tap ⌥ does too).
         case .stageshot: return Shortcut(keyCode: 1, modifiers: m)
+        // SO-145: only registered while the shelf is on, because Finder uses ⌥⌘V to move files.
+        case .pasteShelf: return Shortcut(keyCode: 9, modifiers: Shortcut.option | Shortcut.command)
         // SO-155: ⌃⌥ types nothing on any layout, and macOS itself only uses ⌃⌥Space.
         // Tab is the switching key people know: ⌘⇥ is macOS's, ⌃⇥ changes browser tabs and
         // ⌥⇥ is AltTab's.

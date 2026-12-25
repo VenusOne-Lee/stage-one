@@ -653,6 +653,43 @@ class Suite:
             raise Failed("expected the window's app in front, actual pid %s" % front)
         return "“%s” brought “%s” forward" % (query, group)
 
+    def copy_text(self, text, *types):
+        """Copies as an app would, with extra marker types, and gives the shelf time to see it."""
+        script = ("ObjC.import('AppKit'); var p = $.NSPasteboard.generalPasteboard; p.clearContents; "
+                  "p.setStringForType(%s, 'public.utf8-plain-text'); " % json.dumps(text)
+                  + "".join("p.setStringForType('', '%s'); " % t for t in types) + "true")
+        code, _, err = self.mac.run(["osascript", "-l", "JavaScript", "-e", script])
+        if code != 0:
+            raise Failed("could not copy: %s" % err)
+        time.sleep(1.2)
+
+    def shelf_pastes(self):
+        """SO-145: a stage's shelf has only its own clips, no passwords, and pastes into the app."""
+        if "TextEdit" not in self.groups:
+            return "skipped, TextEdit has no group here"
+        words = "zebra shelf words"
+        self.reset("TextEdit")
+        self.copy_text(words)
+        self.copy_text("hunter2 secret", "org.nspasteboard.ConcealedType")
+        self.reset("E2E Beta")
+        self.copy_text("copied on beta")
+        self.reset("TextEdit")
+        for step in ("key code 9 using {option down, command down}", "key code 36"):
+            code, _, err = self.mac.run(["osascript", "-e", 'tell application "System Events" to ' + step])
+            if code != 0:
+                raise Failed("could not press keys on this machine: %s" % err)
+            time.sleep(1)
+            if step.startswith("key code 9"):
+                self.mac.screenshot("paste-shelf")
+        time.sleep(1)
+        _, pasted, _ = self.mac.run(["pbpaste"])
+        if pasted != words:
+            raise Failed("expected the first row to be %r, actual %r" % (words, pasted))
+        hits = json.loads(self.command("find", words, "--json", timeout=25))["hits"]
+        if [h["group"] for h in hits] != ["TextEdit"]:
+            raise Failed("expected the words in TextEdit's window, actual %s" % hits)
+        return "the stage's own clip went into TextEdit; the password and Beta's clip weren't offered"
+
     def pause_restores(self):
         self.reset("E2E Beta")
         parked = sum(self.is_parked(f) for f in self.frames().values() if f)
@@ -844,6 +881,7 @@ class Suite:
             ("a frozen app doesn't stall reading", self.frozen_app_context),
             ("an agent can read a stage", self.agent_reads),
             ("the command bar finds text in a parked window", self.bar_finds_text),
+            ("the paste shelf keeps each stage's clips", self.shelf_pastes),
             ("pause restores all windows", self.pause_restores),
             ("resume works", self.resume_works),
             ("restoring a scene regroups windows", self.scene_regroups),

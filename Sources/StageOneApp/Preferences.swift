@@ -24,6 +24,8 @@ final class Preferences: ObservableObject {
     @Published var moveHotkeyModifier: DigitModifier? { didSet { d.set(moveHotkeyModifier?.rawValue ?? "off", forKey: "moveHotkeyModifier") } }
     /// SO-141: double-tap ⌥ copies the stage (⌃⌥S always does).
     @Published var stageshotDoubleTap: Bool { didSet { d.set(stageshotDoubleTap, forKey: "stageshotDoubleTap") } }
+    /// SO-145: keep what is copied on each stage. Off until the user turns it on.
+    @Published var pasteShelf: Bool { didSet { d.set(pasteShelf, forKey: "pasteShelf") } }
     /// SO-002: Stage One turned Apple's Stage Manager off, so Settings can offer to turn it back on.
     @Published var stageManagerTurnedOff: Bool { didSet { d.set(stageManagerTurnedOff, forKey: "stageManagerTurnedOff") } }
     /// SO-014: one set of groups for every Space, or one per Space.
@@ -89,6 +91,7 @@ final class Preferences: ObservableObject {
         let moveKeys = d.string(forKey: "moveHotkeyModifier")
         moveHotkeyModifier = moveKeys == "off" ? nil : DigitModifier(rawValue: moveKeys ?? "") ?? .controlOption
         stageshotDoubleTap = d.object(forKey: "stageshotDoubleTap") as? Bool ?? true
+        pasteShelf = d.bool(forKey: "pasteShelf")
         stageManagerTurnedOff = d.bool(forKey: "stageManagerTurnedOff")
         layoutShortcuts = d.data(forKey: "layoutShortcuts").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
         appExceptions = d.data(forKey: "appExceptions").flatMap { try? JSONDecoder().decode([AppException].self, from: $0) } ?? []

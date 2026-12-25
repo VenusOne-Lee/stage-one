@@ -5,7 +5,7 @@ import StageOneCore
 import WindowKit
 
 /// SO-042: the shortcuts that can be changed one by one in Settings › Shortcuts: window
-/// layouts, the command bar, Meeting mode, Stageshot and (SO-155) moving between groups.
+/// layouts, the command bar, Meeting mode, Stageshot, the paste shelf and (SO-155) moving between groups.
 @MainActor
 final class LayoutHotKeys {
     static let shared = LayoutHotKeys()
@@ -19,6 +19,7 @@ final class LayoutHotKeys {
         HotKeys.shared.refreshSystemShortcuts()
         for entry in Preferences.shared.shortcutPlan.active {
             guard case .action(let action) = entry.owner else { continue }
+            if action == .pasteShelf, !Preferences.shared.pasteShelf { continue }
             if let id = HotKeys.shared.register(entry.shortcut, action: { LayoutHotKeys.perform(action) }) { ids.append(id) }
         }
         deskWatch = StageController.shared.$desk.map(\.activeID).removeDuplicates().sink { [weak self] id in
@@ -53,6 +54,7 @@ final class LayoutHotKeys {
         case .commandBar: Panels.shared.show(.commandBar)
         case .meetingMode: MeetingMode.shared.toggle()
         case .stageshot: Task { await StageshotService.shared.copyStage() }
+        case .pasteShelf: PasteShelfService.shared.show()
         case .leftHalf: place(.leftHalf)
         case .rightHalf: place(.rightHalf)
         case .fill: place(.fill)
