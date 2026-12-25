@@ -11,14 +11,19 @@ final class StageController: ObservableObject {
     let inventory = WindowInventory()
     let parking = Parking()
     let mover = WindowMover.shared
+    private let focus = FocusTracker()
     let thumbnails = Thumbnails()
     let prefs = Preferences.shared
 
     @Published private(set) var desk = Desk()
     /// Bumped whenever window data the strip shows changes.
     @Published private(set) var revision = 0
-    /// Last-known frames of on-stage windows; used to tell drags from programmatic moves.
     private var switching = false
+    /// Counts switches, so only the newest one ends `switching`.
+    private var switchCount = 0
+    /// The window that last had focus in each group.
+    private var lastFocused: [UUID: CGWindowID] = [:]
+    private var screenToken: NSObjectProtocol?
     private var thumbTimer: Timer?
     private var started = false
     /// Hooks other features register (lane guard, edited flag, rewind, rules...).
@@ -43,6 +48,12 @@ final class StageController: ObservableObject {
         inventory.onChange = { [weak self] in self?.inventoryChanged() }
         inventory.onEvent = { [weak self] e in self?.handle(e) }
         inventory.floatingBundleIDs = Uncooperative.floating(prefs.appExceptions)
+        focus.onFocus = { [weak self] id, byUser in self?.focused(id, byUser: byUser) }
+        focus.start()
+        // Losing or gaining a display can push parked windows back into view.
+        screenToken = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
         inventory.start()
         parking.reconcile(with: inventory)
         let stale = desk.groups.isEmpty || desk.groups.allSatisfy({ $0.windowIDs.allSatisfy { !inventory.aliveIDs.contains($0) } })
@@ -66,10 +77,23 @@ final class StageController: ObservableObject {
         Features.start()
     }
 
+    private func screensChanged() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.started else { return }
+                self.inventory.rescan()
+                self.enforceStage()
+            }
+        }
+    }
+
     /// Puts every window back where the user can see it (Quit and Pause).
     func stop() {
         Features.stop()
         thumbTimer?.invalidate()
+        focus.stop()
+        if let screenToken { NotificationCenter.default.removeObserver(screenToken) }
+        screenToken = nil
         parking.unparkAll(in: inventory)
         inventory.stop()
         started = false
@@ -95,6 +119,8 @@ final class StageController: ObservableObject {
     }
 
     private func inventoryChanged() {
+        focus.checkHolder()
+        defer { showStrays() }
         let perSpace = prefs.spacesMode == .perSpace && Spaces.isAvailable
         let newSpace = perSpace && followSpace()
         var ids = inventory.windows.map(\.id)
@@ -119,6 +145,8 @@ final class StageController: ObservableObject {
         let ownStage = desk.sync(liveWindowIDs: ids + full, aliveIDs: inventory.aliveIDs,
                                  apps: apps, names: names, frontApp: front)
         if let ownStage, !newSpace {
+            // The new window is in front of its group.
+            lastFocused[ownStage] = desk.groups.first { $0.id == ownStage }?.windowIDs.first
             deskChanged()
             switchTo(ownStage)
             return
@@ -215,17 +243,26 @@ final class StageController: ObservableObject {
     /// Makes reality match the desk: active group's windows unparked, all others parked.
     func enforceStage() {
         guard started else { return }
+        showStrays()
         let activeIDs = Set(desk.active?.windowIDs ?? [])
         let grouped = Set(desk.groups.flatMap(\.windowIDs))
         // Windows outside this desk (another Space's, in per-Space mode) are left alone.
-        for w in inventory.windows where grouped.contains(w.id) {
-            if activeIDs.contains(w.id) {
-                if parking.isParked(w.id) { parking.unpark(w) }
-            } else if !parking.isParked(w.id) {
-                capture([w.id])
-                parking.park(w)
-            }
+        let away = inventory.windows.filter { grouped.contains($0.id) && !activeIDs.contains($0.id) }
+        for w in away { parking.hold(w) }
+        capture(away.map(\.id).filter { !parking.isParked($0) })
+        parking.park(away)
+        focusStageIfHidden()
+    }
+
+    /// Nothing on stage may sit in a parking corner: apps reopen windows where they last were,
+    /// and open new ones next to the front one, even when that was parked.
+    private func showStrays() {
+        guard started else { return }
+        let stage = (desk.active?.windowIDs ?? []).compactMap { inventory[$0] }
+        if stage.contains(where: { !parking.isParked($0.id) && Parking.looksParked($0.frame) }) {
+            parking.reconcile(with: inventory)
         }
+        for w in stage { parking.unpark(w) }
     }
 
     // MARK: Switching (SO-020)
@@ -236,46 +273,66 @@ final class StageController: ObservableObject {
             raiseActive()
             return
         }
-        switching = true
+        rememberStacking()
+        beginSwitch()
         let outgoing = (desk.active?.windowIDs ?? []).compactMap { inventory[$0] }
         capture(outgoing.map(\.id))
-        for w in outgoing { parking.park(w) }
+        // Work out every frame first: layouts look at the frames parked windows return to.
+        let incoming = target.windowIDs.compactMap { id -> (window: TrackedWindow, frame: CGRect)? in
+            guard let w = inventory[id], let saved = parking.savedFrame(id) else { return nil }
+            return (w, layoutFrame?(id, target) ?? saved)
+        }
         desk.activeID = groupID
-        deskChanged()
 
-        let incoming = target.windowIDs.compactMap { inventory[$0] }
-        let motion = animated && !mover.reduceMotion && incoming.count <= 12
-        for (i, w) in incoming.enumerated().reversed() {
-            guard let saved = parking.savedFrame(w.id) else { continue }
-            let final = desk.active.map { applyLayoutFrame(for: w.id, in: $0) ?? saved } ?? saved
-            if motion {
-                // Scale in from 0.55 around the final centre, 45ms stagger.
-                let s: CGFloat = 0.55
-                let start = CGRect(x: final.midX - final.width * s / 2, y: final.midY - final.height * s / 2,
-                                   width: final.width * s, height: final.height * s)
-                parking.unpark(w, to: start)
-                mover.animate(w, to: final, duration: 0.42, delay: Double(i) * 0.045)
-            } else {
-                parking.unpark(w, to: final)
+        let edge = prefs.stripEdge
+        let glide: (CGRect) -> CGPoint = { final in
+            guard let screen = Displays.screen(for: final) else { return final.origin }
+            return SwitchMotion.start(for: final, from: edge, on: Displays.frame(of: screen))
+        }
+        let motion = animated && incoming.count <= SwitchMotion.maxWindows
+        parking.park(outgoing) {
+            for (w, frame) in incoming.reversed() {
+                parking.unpark(w, to: frame, glide: motion ? glide : nil)
             }
         }
         raiseActive()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            MainActor.assumeIsolated { self?.switching = false }
+        deskChanged()
+    }
+
+    /// Features hold off while windows move, and for a moment after, because the move events
+    /// arrive late.
+    private func beginSwitch() {
+        switching = true
+        switchCount += 1
+        let count = switchCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + SwitchMotion.duration + 0.25) { [weak self] in
+            MainActor.assumeIsolated {
+                if let self, self.switchCount == count { self.switching = false }
+            }
         }
+    }
+
+    /// Stores the stage's real stacking order. Skipped right after a switch, when the desk
+    /// already has it and windows may still be on their way up.
+    private func rememberStacking() {
+        guard !switching, let id = desk.activeID else { return }
+        desk.restack(id, frontToBack: WindowOrder.frontToBack())
     }
 
     /// SO-025: add a group's windows to the current stage instead of swapping.
     func addToStage(_ groupID: UUID) {
         guard started, let activeID = desk.activeID, groupID != activeID,
               let g = desk.groups.first(where: { $0.id == groupID }) else { return }
+        rememberStacking()
         for id in g.windowIDs {
             if let w = inventory[id] { parking.unpark(w) }
         }
+        if let front = g.windowIDs.first(where: { inventory[$0] != nil }) { lastFocused[activeID] = front }
         mutateDesk { d in
             for id in g.windowIDs.reversed() { d.move(windowID: id, to: activeID) }
             d.remove(groupID, mergingInto: activeID)
         }
+        if desk.active?.layout != .free { LayoutService.arrangeActive() }
         raiseActive()
     }
 
@@ -284,22 +341,75 @@ final class StageController: ObservableObject {
         switchTo(desk.groups[index].id)
     }
 
-    /// Brings the on-stage windows to the front, front window last, and activates its app.
+    /// Brings the on-stage windows to the front in their stacking order, and gives focus to the
+    /// one that had it last.
     func raiseActive() {
-        let ws = (desk.active?.windowIDs ?? []).compactMap { inventory[$0] }
-        // A group that only holds a full screen window: show it, which moves to its Space.
-        if ws.isEmpty, let f = (desk.active?.windowIDs ?? []).compactMap({ inventory.fullscreen[$0] }).first {
-            AX.raise(f.element)
-            f.app?.activate()
+        guard started else { return }
+        let ids = desk.active?.windowIDs ?? []
+        let ws = ids.compactMap { inventory[$0] }
+        guard let front = stageFront else {
+            // A group that only holds a full screen window: show it, which moves to its Space.
+            if let f = ids.compactMap({ inventory.fullscreen[$0] }).first {
+                focus.willFocus()
+                AX.raise(f.element)
+                f.app?.activate()
+            } else {
+                focusStageIfHidden()
+            }
             return
         }
-        for w in ws.reversed() { AX.raise(w.element) }
-        ws.first?.app?.activate()
+        // An app can have windows in several groups. Its front one here becomes its main window,
+        // so ⌘-Tab and links go to it instead of a parked one.
+        var frontOfApp: [pid_t: CGWindowID] = [:]
+        for w in ws where frontOfApp[w.pid] == nil { frontOfApp[w.pid] = w.id }
+        for w in ws.reversed() where w.id != front.id {
+            if frontOfApp[w.pid] == w.id, w.pid != front.pid { AX.setBool(w.element, kAXMainAttribute, true) }
+            AX.raise(w.element)
+        }
+        giveFocus(to: front)
+    }
+
+    /// The window on stage that should have focus.
+    private var stageFront: TrackedWindow? {
+        guard let g = desk.active else { return nil }
+        if let id = lastFocused[g.id], g.windowIDs.contains(id), let w = inventory[id] { return w }
+        return g.windowIDs.lazy.compactMap { self.inventory[$0] }.first
+    }
+
+    private func giveFocus(to w: TrackedWindow) {
+        focus.willFocus()
+        AX.setBool(w.element, kAXMainAttribute, true)
+        AX.raise(w.element)
+        w.app?.activate()
+        // macOS may ignore a background app's activation request. Ask through Accessibility if
+        // the app that was in front still is.
+        let pid = w.pid, id = w.id
+        let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard before != pid else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.started, self.stageFront?.id == id,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == before else { return }
+                self.focus.willFocus()
+                AX.setBool(AXUIElementCreateApplication(pid), kAXFrontmostAttribute, true)
+            }
+        }
+    }
+
+    /// Typing must never go to a parked window. With an empty stage, focus goes to the Finder's
+    /// desktop, unless that would bring a Finder window along.
+    private func focusStageIfHidden() {
+        guard let id = focus.windowID, parking.isParked(id) else { return }
+        if let front = stageFront {
+            giveFocus(to: front)
+        } else if !inventory.windows.contains(where: { $0.bundleID == "com.apple.finder" }) {
+            focus.willFocus()
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        }
     }
 
     /// Hook for layouts (SO-040): the frame a window should take in its group's layout.
     var layoutFrame: ((CGWindowID, StageGroup) -> CGRect?)?
-    private func applyLayoutFrame(for id: CGWindowID, in group: StageGroup) -> CGRect? { layoutFrame?(id, group) }
 
     // MARK: Group editing (SO-022, SO-023)
 
@@ -310,6 +420,7 @@ final class StageController: ObservableObject {
         if groupID != desk.activeID {
             capture([id])
             parking.park(w)
+            focusStageIfHidden()
         } else if parking.isParked(id) {
             parking.unpark(w)
             AX.raise(w.element)
@@ -324,7 +435,11 @@ final class StageController: ObservableObject {
             let g = d.addGroup(named: name, windowIDs: id.map { [$0] } ?? [])
             gid = g.id
         }
-        if let id, let w = inventory[id] { capture([id]); parking.park(w) }
+        if let id, let w = inventory[id], gid != desk.activeID {
+            capture([id])
+            parking.park(w)
+            focusStageIfHidden()
+        }
         return gid
     }
 
@@ -338,16 +453,16 @@ final class StageController: ObservableObject {
         mutateDesk { d in if let i = d.groups.firstIndex(where: { $0.id == groupID }) { d.groups[i].color = hex } }
     }
 
-    /// Close group: its windows join the stage (nothing is closed).
+    /// Close group: its windows join the stage (no window is closed). Closing the group on stage
+    /// brings out its neighbour. The last group stays.
     func closeGroup(_ groupID: UUID) {
-        guard let g = desk.groups.first(where: { $0.id == groupID }) else { return }
-        if groupID == desk.activeID, desk.groups.count > 1 {
-            mutateDesk { $0.remove(groupID, mergingInto: nil) }
-            enforceStage()
-            return
-        }
-        for id in g.windowIDs { if let w = inventory[id] { parking.unpark(w) } }
-        mutateDesk { $0.remove(groupID, mergingInto: $0.activeID) }
+        guard desk.groups.count > 1, desk.groups.contains(where: { $0.id == groupID }) else { return }
+        rememberStacking()
+        mutateDesk { $0.close(groupID) }
+        lastFocused[groupID] = nil
+        enforceStage()
+        if desk.active?.layout != .free { LayoutService.arrangeActive() }
+        raiseActive()
     }
 
     func reorder(from: Int, to: Int) { mutateDesk { $0.reorder(from: from, to: to) } }
@@ -371,24 +486,41 @@ final class StageController: ObservableObject {
 
     private func handle(_ e: WindowEvent) {
         switch e {
-        case .focused(let id):
-            // Clicking a parked app's Dock icon or ⌘-tabbing to it brings its group on stage.
-            if !switching, let g = desk.group(containing: id), g.id != desk.activeID, parking.isParked(id) {
-                switchTo(g.id)
-            }
-        case .appTerminated:
+        case .focused:
+            focus.changed()
+        case .destroyed(let id):
+            focus.lost(window: id)
+        case .appTerminated(let pid):
+            focus.lost(pid: pid)
             parking.reconcile(with: inventory)
         case .appLaunched:
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, self.started else { return }
                     self.parking.reconcile(with: self.inventory)
+                    self.enforceStage()
                 }
             }
         default:
             break
         }
         onWindowEvent.forEach { $0(e) }
+    }
+
+    /// Clicking a parked app's Dock icon or ⌘-tabbing to it brings its group on stage. When macOS
+    /// moved focus there by itself, because a window closed or an app quit, focus comes back.
+    private func focused(_ id: CGWindowID, byUser: Bool) {
+        guard let g = desk.group(containing: id) else { return }
+        if g.id == desk.activeID {
+            lastFocused[g.id] = id
+        } else if parking.isParked(id) {
+            if byUser {
+                lastFocused[g.id] = id
+                switchTo(g.id)
+            } else {
+                focusStageIfHidden()
+            }
+        }
     }
 
     /// True while a group switch is animating; the lane guard ignores moves then.
