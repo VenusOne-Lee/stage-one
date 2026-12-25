@@ -26,6 +26,16 @@ public enum AX {
         attribute(element, name, as: NSNumber.self)?.boolValue
     }
 
+    /// SO-140: an element's children, in order.
+    public static func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute, as: [AXUIElement].self) ?? []
+    }
+
+    @discardableResult
+    public static func setBool(_ element: AXUIElement, _ name: String, _ value: Bool) -> Bool {
+        AXUIElementSetAttributeValue(element, name as CFString, NSNumber(value: value)) == .success
+    }
+
     public static func windows(of app: AXUIElement) -> [AXUIElement] {
         windowsChecked(of: app).windows
     }
