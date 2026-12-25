@@ -351,6 +351,40 @@ Acceptance:
 Acceptance:
 - [ ] Help > Send feedback opens a pre-filled GitHub issue with macOS version and app list (with consent). There are no analytics.
 
+### E15 Smart layer (context first, chosen 2026-12-25; plan: docs/plans/2026-12-25-1600-feat-smart-layer-plan.md)
+### SO-140 · Window text reader · P1 · M
+Why: a stage is useful for its content, not only its frames.
+Acceptance:
+- [ ] Reads a window's text through Accessibility, including scrolled-out text, its file path or URL and the selection, capped at 20,000 characters.
+- [ ] Skips secure fields and every window on the private list; a hung app costs at most 250 ms.
+### SO-141 · Stageshot context card · P1 · M
+Why: hand a whole stage to any AI tool in one keystroke.
+Acceptance:
+- [ ] Double-tap ⌥ or ⌃⌥S copies the stage on stage as Markdown plus one picture sheet, in under 1 second for 6 windows.
+- [ ] A toast shows what was copied and left out, with drag-out files; text-only or pictures-only when a permission is missing.
+### SO-142 · Agent bridge: context tools · P1 · S
+Why: Claude Code and Codex can see a stage without pasting.
+Acceptance:
+- [ ] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
+### SO-143 · Find inside windows in ⌘K · P1 · M
+Acceptance:
+- [ ] ⌘K matches text inside windows of every stage in under 300 ms on a warm index; picking a hit brings its stage and window forward.
+### SO-144 · OCR fallback with Vision · P2 · S
+Acceptance:
+- [ ] When an app exposes no text, on-device Vision OCR reads its picture, on demand only.
+### SO-145 · Paste shelf per stage · P2 · M
+Acceptance:
+- [ ] ⌥⌘V shows the last 20 clips copied while this stage was on, with their source; clips older than 24 hours are dropped.
+### SO-146 · Paste with source and as table · P2 · S
+Acceptance:
+- [ ] Paste plain, with a source link, as a Markdown table from a picture, or the latest stageshot.
+### SO-147 · Searchable Rewind · P2 · M
+Acceptance:
+- [ ] Opt-in: Rewind snapshots keep a small picture and text per window, searchable from ⌘K, within the existing 7-day and 20 MB limits.
+### SO-148 · On-device stage names and summaries · P3 · M
+Acceptance:
+- [ ] On macOS 26 with Apple Intelligence, suggests stage names and a one-line summary with Foundation Models; falls back to app and title heuristics.
+
 ---
 
 ## 4. v0.1 test plan
