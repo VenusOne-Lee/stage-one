@@ -355,13 +355,13 @@ Acceptance:
 ### SO-140 · Window text reader · P1 · M
 Why: a stage is useful for its content, not only its frames.
 Acceptance:
-- [ ] Reads a window's text through Accessibility, including scrolled-out text, its file path or URL and the selection, capped at 20,000 characters.
-- [ ] Skips secure fields and every window on the private list; a hung app costs at most 250 ms.
+- [x] Reads a window's text through Accessibility, including scrolled-out text, its file path or URL and the selection, capped at 20,000 characters.
+- [x] Skips secure fields and every window on the private list; a hung app costs at most 250 ms.
 ### SO-141 · Stageshot context card · P1 · M
 Why: hand a whole stage to any AI tool in one keystroke.
 Acceptance:
-- [ ] Double-tap ⌥ or ⌃⌥S copies the stage on stage as Markdown plus one picture sheet, in under 1 second for 6 windows.
-- [ ] A toast shows what was copied and left out, with drag-out files; text-only or pictures-only when a permission is missing.
+- [x] Double-tap ⌥ or ⌃⌥S copies the stage on stage as Markdown plus one picture sheet, in under 1 second for 6 windows.
+- [x] A toast shows what was copied and left out, with a Show files button; text-only or pictures-only when a permission is missing. (Dragging files out of the toast is left for later.)
 ### SO-142 · Agent bridge: context tools · P1 · S
 Why: Claude Code and Codex can see a stage without pasting.
 Acceptance:

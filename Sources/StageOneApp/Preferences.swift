@@ -19,6 +19,8 @@ final class Preferences: ObservableObject {
     @Published var currentScene: String? { didSet { d.set(currentScene, forKey: "currentScene") } }
     /// Hotkey modifier for group switching (⌥ by default).
     @Published var groupHotkeysEnabled: Bool { didSet { d.set(groupHotkeysEnabled, forKey: "groupHotkeysEnabled") } }
+    /// SO-141: double-tap ⌥ copies the stage (⌃⌥S always does).
+    @Published var stageshotDoubleTap: Bool { didSet { d.set(stageshotDoubleTap, forKey: "stageshotDoubleTap") } }
     /// SO-002: Stage One turned Apple's Stage Manager off, so Settings can offer to turn it back on.
     @Published var stageManagerTurnedOff: Bool { didSet { d.set(stageManagerTurnedOff, forKey: "stageManagerTurnedOff") } }
     /// SO-014: one set of groups for every Space, or one per Space.
@@ -67,6 +69,7 @@ final class Preferences: ObservableObject {
         launchAtLogin = d.bool(forKey: "launchAtLogin")
         currentScene = d.string(forKey: "currentScene")
         groupHotkeysEnabled = d.object(forKey: "groupHotkeysEnabled") as? Bool ?? true
+        stageshotDoubleTap = d.object(forKey: "stageshotDoubleTap") as? Bool ?? true
         stageManagerTurnedOff = d.bool(forKey: "stageManagerTurnedOff")
         layoutShortcuts = d.data(forKey: "layoutShortcuts").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
         appExceptions = d.data(forKey: "appExceptions").flatMap { try? JSONDecoder().decode([AppException].self, from: $0) } ?? []

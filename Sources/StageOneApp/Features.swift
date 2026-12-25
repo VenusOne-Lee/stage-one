@@ -22,6 +22,7 @@ enum Features {
         RewindStore.shared.install()
         RuleService.shared.install()
         MeetingMode.shared.install()
+        StageshotService.shared.install()
         DisplayWatcher.install()
         CommandServer.shared.start()
         URLHandler.shared.install()
@@ -42,6 +43,7 @@ enum Features {
         RewindStore.shared.uninstall()
         RuleService.shared.uninstall()
         MeetingMode.shared.uninstall()
+        StageshotService.shared.uninstall()
         DisplayWatcher.uninstall()
     }
 }
