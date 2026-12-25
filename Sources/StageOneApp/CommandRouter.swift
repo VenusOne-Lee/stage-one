@@ -14,11 +14,12 @@ enum CommandRouter {
         let store = SceneStore.shared
         switch command {
         case .status:
+            store.reload()
             let g = groupSummaries()
             let active = c.desk.active?.name ?? "none"
             let scene = Preferences.shared.currentScene.map { "“\($0)”\(Preferences.shared.sceneEdited ? " (edited)" : "")" } ?? "none"
             let paused = Preferences.shared.paused ? "paused" : "running"
-            return CommandReply(ok: true, message: "Stage One \(paused). Active group: \(active). Scene: \(scene). \(g.count) groups, \(c.inventory.windows.count) windows.", groups: g)
+            return CommandReply(ok: true, message: "Stage One \(paused). Active group: \(active). Scene: \(scene). \(count(g.count, "group")) with \(count(g.reduce(0) { $0 + $1.windows }, "window")).", groups: g)
 
         case .list:
             store.reload()
@@ -155,6 +156,8 @@ enum CommandRouter {
 
     /// Hook for SO-060 (Rewind).
     static var rewind: ((Command) -> CommandReply)?
+
+    private static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     static func groupSummaries() -> [GroupSummary] {
         let d = StageController.shared.desk

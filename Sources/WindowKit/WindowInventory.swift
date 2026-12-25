@@ -200,6 +200,10 @@ public final class WindowInventory: ObservableObject {
 
     public subscript(id: CGWindowID) -> TrackedWindow? { byID[id] }
 
+    /// Any window that can still be reached, also a minimised or hidden one and one on another
+    /// Space. Accessibility doesn't list those, but their elements keep working.
+    public func reachable(_ id: CGWindowID) -> TrackedWindow? { byID[id] ?? known[id] }
+
     /// True for a window in native full screen (SO-014).
     public func isFullscreen(_ id: CGWindowID) -> Bool { fullscreen[id] != nil }
 

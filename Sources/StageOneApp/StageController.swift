@@ -257,7 +257,7 @@ final class StageController: ObservableObject {
     private func showStrays() {
         guard started else { return }
         let stage = (desk.active?.windowIDs ?? []).compactMap { inventory[$0] }
-        if stage.contains(where: { !parking.isParked($0.id) && Parking.looksParked($0.frame) }) {
+        if stage.contains(where: parking.isStray) {
             parking.reconcile(with: inventory)
         }
         for w in stage { parking.unpark(w) }

@@ -20,6 +20,7 @@ public final class FocusTracker {
     private var holder: Holder?
     private var lostAt: TimeInterval?
     private var askedAt: TimeInterval?
+    private var startedAt: TimeInterval?
     private var pending: (focusedAt: TimeInterval, inputAt: TimeInterval)?
     private var tokens: [NSObjectProtocol] = []
 
@@ -30,6 +31,7 @@ public final class FocusTracker {
 
     public func start() {
         guard tokens.isEmpty else { return }
+        startedAt = Self.now
         holder = Self.read()
         let nc = NSWorkspace.shared.notificationCenter
         // Activating an app whose focused window stays the same posts no Accessibility event.
@@ -101,7 +103,8 @@ public final class FocusTracker {
         guard now.id != before?.id || now.pid != before?.pid else { return }
         holder = now
         guard let id = now.id else { return }
-        onFocus?(id, FocusIntent.isDeliberate(focusedAt: p.focusedAt, lastInputAt: p.inputAt, lostAt: lostAt, askedAt: askedAt))
+        onFocus?(id, FocusIntent.isDeliberate(focusedAt: p.focusedAt, lastInputAt: p.inputAt, lostAt: lostAt,
+                                              askedAt: askedAt, startedAt: startedAt))
     }
 
     /// The front app and its focused window. Nil while Stage One itself is in front.

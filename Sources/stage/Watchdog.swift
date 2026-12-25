@@ -5,8 +5,8 @@ import StageOneCore
 /// SO-131: `stage watchdog --pid <pid>` (hidden).
 ///
 /// Stage One launches this from Contents/Helpers/stage at startup. It waits for the app's
-/// process to exit. After a clean quit or an update the app has put every window back and
-/// logged its stop, so this does nothing. After a crash or a `kill -9` it brings back every
+/// process to exit. After a clean quit or an update the app has put its windows back and
+/// logged its stop, so this only retries windows that didn't come back. After a crash or a `kill -9` it brings back every
 /// window still listed in parked.json, says what happened and offers a restart (SO-158).
 /// Each restart takes a click, so a crash at launch can't loop.
 struct Watchdog: ParsableCommand {
@@ -29,8 +29,9 @@ struct Watchdog: ParsableCommand {
 
         Self.waitForExit(of: pid)
 
+        let url = file.map { URL(fileURLWithPath: $0) } ?? ParkedRestore.defaultFile
         let ending = RunLog.ending(of: pid, in: RunLog.read())
-        if ending == .clean { return }
+        if ending == .clean, !ParkedRestore.hasWork(file: url) { return }
 
         // Holding the lock makes a copy that is opened now wait until the windows are back. If one
         // already has it, that copy adopts the parked windows itself.
@@ -49,7 +50,6 @@ struct Watchdog: ParsableCommand {
             if let holder = InstanceLock.holder(), holder.pid != pid { return }
             Thread.sleep(forTimeInterval: 0.05)  // the dead app's files are still being closed
         }
-        let url = file.map { URL(fileURLWithPath: $0) } ?? ParkedRestore.defaultFile
         let summary = ParkedRestore.restore(file: url)
         if !summary.isEmpty { try? FileHandle.standardError.write(contentsOf: Data((summary + "\n").utf8)) }
         guard case .unexpected = ending else {

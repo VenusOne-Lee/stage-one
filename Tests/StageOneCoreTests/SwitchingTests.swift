@@ -52,6 +52,9 @@ final class SwitchingTests: XCTestCase {
             }
         }
         XCTAssertTrue(ParkingCorner.isParked(CGRect(x: 1439, y: 862, width: 800, height: 600), displays: [main]), "nudged up by macOS")
+        // Seen on a real Mac: a Finder window, whose title bar holds a toolbar.
+        XCTAssertTrue(ParkingCorner.isParked(CGRect(x: 1799, y: 1117, width: 920, height: 436),
+                                             displays: [CGRect(x: 0, y: 0, width: 1800, height: 1169)]))
     }
 
     func testVisibleWindowsAreNotParked() {
@@ -77,6 +80,15 @@ final class SwitchingTests: XCTestCase {
     func testClosingAWindowDoesNotSwitch() {
         XCTAssertFalse(deliberate(at: 10, input: 9.8, lost: 9.95))
         XCTAssertFalse(deliberate(at: 10, input: 9.8, lost: 10.05), "quit reported after the focus change")
+    }
+
+    func testFocusSettlingAtLaunchDoesNotSwitch() {
+        let opened = { (t: TimeInterval, input: TimeInterval) in
+            FocusIntent.isDeliberate(focusedAt: t, lastInputAt: input, lostAt: nil, askedAt: nil, startedAt: 10)
+        }
+        XCTAssertFalse(opened(12, 9.8), "macOS gives focus back to the app that was in front")
+        XCTAssertTrue(opened(12, 11.9), "a Dock click")
+        XCTAssertTrue(opened(20, 9.8), "long after launch")
     }
 
     func testDockClickAfterClosingAWindowSwitches() {

@@ -22,6 +22,10 @@ final class SceneStore: ObservableObject {
         scenes = files.filter { $0.pathExtension == StageScene.fileExtension }
             .compactMap { try? StageScene.decode(Data(contentsOf: $0)) }
             .sorted { $0.savedAt > $1.savedAt }
+        // The current scene's file can be deleted outside Stage One.
+        if let name = Preferences.shared.currentScene, !scenes.contains(where: { $0.name == name }) {
+            Preferences.shared.currentScene = nil
+        }
     }
 
     func url(for scene: StageScene) -> URL {

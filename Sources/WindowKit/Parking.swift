@@ -47,6 +47,14 @@ public final class Parking {
         ParkingCorner.isParked(frame, displays: displays)
     }
 
+    /// True for a window left in a corner without a record. One that is gliding back in, or whose
+    /// last known frame is out of date, is not a stray.
+    public func isStray(_ window: TrackedWindow) -> Bool {
+        guard records[window.id] == nil, mover.destination(of: window.id) == nil, Self.looksParked(window.frame),
+              let now = window.liveFrame() else { return false }
+        return Self.looksParked(now)
+    }
+
     /// Parks windows together. Their records reach the disk in one write before anything moves;
     /// then `bringIn` runs, so an incoming group is on screen before the outgoing one leaves.
     public func park(_ windows: [TrackedWindow], bringIn: () -> Void = {}) {
@@ -161,7 +169,7 @@ public final class Parking {
         // Windows that exist but can't be managed right now (another Space) keep their record.
         let stale = records.filter { !liveIDs.contains($0.key) && !inventory.aliveIDs.contains($0.key) }
         if !stale.isEmpty {
-            let orphans = live.filter { records[$0.id] == nil && Self.looksParked($0.frame) }
+            let orphans = live.filter(isStray)
             let staleList = Array(stale)
             let result = IdentityMatcher.match(saved: staleList.map { StageScene.Window($0.value.snapshot) }, live: orphans.map(\.snapshot))
             for m in result.matches {
@@ -175,9 +183,9 @@ public final class Parking {
             }
             save()
         }
-        for w in live where records[w.id] == nil && Self.looksParked(w.frame) {
-            // Unknown window in a corner: bring it back to the middle of the main display.
-            mover.setFrame(w, Self.centred(w.frame.size))
+        for w in live where isStray(w) {
+            // Back to where it last was, or the middle of the main display if that's unknown.
+            mover.setFrame(w, realFrame(of: w))
         }
     }
 
@@ -186,14 +194,15 @@ public final class Parking {
         NSRunningApplication(processIdentifier: snapshot.pid)?.bundleIdentifier == snapshot.bundleID
     }
 
-    /// Brings every parked window back (Quit, Pause, crash recovery). Records of windows that
-    /// can't be reached right now stay on disk for the watchdog or the next start.
+    /// Brings every parked window back (Quit, Pause, crash recovery), also those on another Space.
+    /// A window that didn't come back keeps its record for the watchdog or the next start.
     public func unparkAll(in inventory: WindowInventory) {
         mover.finishAll()
         for (id, rec) in records {
-            if let w = inventory[id] {
+            if inventory.isFullscreen(id) { continue }  // it returns to the corner when it leaves full screen
+            if let w = inventory.reachable(id) {
                 mover.setFrame(w, Self.reachable(rec.frame))
-                records[id] = nil
+                if let now = w.liveFrame(), !Self.looksParked(now) { records[id] = nil }
             } else if !inventory.aliveIDs.contains(id), Self.isRunning(rec.snapshot) {
                 records[id] = nil
             }

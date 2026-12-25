@@ -436,6 +436,13 @@ Acceptance:
 - [ ] A group put together by hand remembers its apps: a reopened app returns to it, it stays when its windows close, and scenes and restarts keep it.
 - [ ] A tile's menu changes a group's apps or combines it with another group.
 - [ ] Tidy leaves those groups alone. Grouping, combining and Tidy can be undone.
+### SO-161 · Nothing left behind · P0 · S
+Why: the first try on a real Mac found three Finder windows stuck in the parking corner, another group on stage after a relaunch, and a status naming a deleted scene.
+Acceptance:
+- [ ] Windows with a tall title bar are recognised in the corner, and strays from an earlier run come back when Stage One starts.
+- [ ] Quit and Pause also bring back windows on other Spaces; one that can't move yet is tried again.
+- [ ] Stage One opens on the group that was on stage.
+- [ ] `stage status` counts the windows in the groups and never names a scene that is gone.
 
 ---
 
