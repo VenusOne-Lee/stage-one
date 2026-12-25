@@ -27,8 +27,8 @@ collect() {
         screencapture -x "$RESULTS/final.png" || true
         cp "$HOME/Library/Application Support/StageOne/parked.json" "$RESULTS/" 2>/dev/null || true
         defaults export "$BUNDLE_ID" "$RESULTS/preferences.plist" || true
-        # macOS writes a crash report some seconds after the crash.
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
+        # macOS writes a crash report up to a minute after the crash.
+        for _ in $(seq 1 45); do
             for reports in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
                 sudo find "$reports" -name "*tage*One*.ips" -exec cp {} "$RESULTS/" \; 2>/dev/null || true
             done
