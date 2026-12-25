@@ -247,12 +247,19 @@ private struct GeneralPane: View {
         .onChange(of: prefs.spacesMode) { _, _ in StageController.shared.spacesModeChanged() }
         .onAppear {
             stageManagerOn = AppleStageManager.isOn
-            let enabled = SMAppService.mainApp.status == .enabled
-            if prefs.launchAtLogin != enabled { prefs.launchAtLogin = enabled }
-            launchOn = enabled
+            syncLaunchAtLogin()
         }
+        // It can also be changed in System Settings › Login Items.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in syncLaunchAtLogin() }
         .onChange(of: launchOn) { _, on in setLaunchAtLogin(on) }
         .onChange(of: stageManagerOn) { _, on in setStageManager(on) }
+    }
+
+    private func syncLaunchAtLogin() {
+        let enabled = SMAppService.mainApp.status == .enabled
+        if prefs.launchAtLogin != enabled { prefs.launchAtLogin = enabled }
+        if launchOn != enabled { launchOn = enabled }
+        if enabled { loginError = nil }
     }
 
     /// Both setters are no-ops when the system already matches, so syncing the toggles in onAppear is safe.
@@ -264,6 +271,11 @@ private struct GeneralPane: View {
             loginError = nil
         } catch {
             loginError = "Couldn't change this: \(error.localizedDescription)"
+        }
+        if on, service.status == .requiresApproval {
+            // Switched off in System Settings before; only the user can switch it back on there.
+            loginError = "Switch Stage One on under Login Items in System Settings."
+            SMAppService.openSystemSettingsLoginItems()
         }
         let enabled = service.status == .enabled
         prefs.launchAtLogin = enabled

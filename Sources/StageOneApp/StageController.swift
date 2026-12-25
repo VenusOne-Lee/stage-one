@@ -22,8 +22,8 @@ final class StageController: ObservableObject {
     private var thumbTimer: Timer?
     private var started = false
     /// Hooks other features register (lane guard, edited flag, rewind, rules...).
-    var onWindowEvent: [(WindowEvent) -> Void] = []
-    var onDeskChange: [() -> Void] = []
+    var onWindowEvent = HookList<(WindowEvent) -> Void>()
+    var onDeskChange = HookList<() -> Void>()
 
     /// SO-014: per-Space groups. The desks of Spaces not showing, and the Space `desk` belongs to.
     private var spaceDesks = SpaceDesks()
@@ -70,7 +70,8 @@ final class StageController: ObservableObject {
     func stop() {
         Features.stop()
         thumbTimer?.invalidate()
-        parking.unparkAll(in: inventory)
+        // Without Accessibility nothing would move; keep the records for when access is back.
+        if Permissions.accessibility { parking.unparkAll(in: inventory) }
         inventory.stop()
         started = false
     }
