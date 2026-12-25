@@ -3,7 +3,8 @@ name: Release
 # Push a tag like v0.1.0 (or v0.1.0-beta.1 for a prerelease). See docs/RELEASING.md.
 # Or run it from the Actions tab with a tag name: it releases main and creates the tag.
 # With signing secrets: Developer ID + hardened runtime, notarised and stapled.
-# Without them: ad-hoc signed, same artifacts.
+# Without them: signed with the stable "Stage One Self-Signed" identity (STAGEONE_SIGNING_*
+# secrets) so permissions survive updates, or ad-hoc when those are missing too.
 on:
   push:
     tags: ["v*"]
@@ -30,6 +31,8 @@ jobs:
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      STAGEONE_SIGNING_P12: ${{ secrets.STAGEONE_SIGNING_P12 }}
+      STAGEONE_SIGNING_PASSWORD: ${{ secrets.STAGEONE_SIGNING_PASSWORD }}
       SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
       SPARKLE_ED_PUBLIC_KEY: ${{ vars.SPARKLE_ED_PUBLIC_KEY }}
       SPARKLE_TOOLS_VERSION: "2.6.4"
@@ -77,6 +80,11 @@ jobs:
           echo "Signing as $IDENTITY"
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Import Stage One signing identity
+        # No Developer ID: sign with the stable self-signed identity so permissions survive updates.
+        if: env.SIGN_IDENTITY == '' && env.STAGEONE_SIGNING_P12 != '' && env.STAGEONE_SIGNING_PASSWORD != ''
+        run: scripts/signing-cert.sh import
 
       - name: Build and sign app
         run: NO_DMG=1 scripts/build-app.sh

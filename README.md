@@ -19,7 +19,7 @@ Builds that aren't notarised by Apple (every CI build, and releases made without
 
 Or in Terminal: `xattr -dr com.apple.quarantine "/Applications/Stage One.app"`, then open it as usual. macOS remembers the choice, and updates install without asking again.
 
-**After installing a new build**, an ad-hoc signed app no longer matches the Accessibility and Screen Recording permissions you gave the old one, even though the switches still look on. The strip then says "Stage One can't see your windows" and previews stay blank. In **Privacy & Security › Accessibility** (and **Screen Recording**), select Stage One, remove it with **−**, add it again with **+**, and reopen Stage One. Notarised releases with a Developer ID keep their permissions across updates.
+**Permissions across updates.** macOS ties Accessibility and Screen Recording to the app's signature. Builds signed with a Developer ID or with the shared "Stage One Self-Signed" certificate (see [docs/RELEASING.md](docs/RELEASING.md)) keep them when you update. Ad-hoc builds, which include every release up to v0.1.2 and any build made without those signing secrets, look like a new app each time. If the strip says "Stage One can't see your windows", press **Repair access** there. It clears the stale entry and opens Settings with a tile you drag into the list.
 
 ## Meeting mode
 

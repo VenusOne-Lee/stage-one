@@ -6,8 +6,11 @@
 #   VERSION                 CFBundleShortVersionString (default 0.1.0)
 #   BUILD                   CFBundleVersion (default: commit count, which Sparkle compares)
 #   ARCHS                   architectures to build (default "arm64 x86_64")
-#   SIGN_IDENTITY           codesign identity; "-" (default) signs ad-hoc. A Developer ID
-#                           identity also turns on the hardened runtime and a secure timestamp.
+#   SIGN_IDENTITY           codesign identity. Default: the "Stage One Self-Signed" identity when a
+#                           keychain has it (scripts/signing-cert.sh), else "-" (ad-hoc). A Developer
+#                           ID identity also turns on the hardened runtime and a secure timestamp.
+#                           Ad-hoc builds lose Accessibility and Screen Recording on every update;
+#                           the self-signed identity keeps them.
 #   SPARKLE_ED_PUBLIC_KEY   Sparkle EdDSA public key written to SUPublicEDKey (optional)
 #   NO_DMG=1                stop after the .app (the release workflow notarises it first)
 set -euo pipefail
@@ -16,7 +19,17 @@ cd "$(dirname "$0")/.."
 VERSION="${VERSION:-0.1.0}"
 BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 ARCHS="${ARCHS:-arm64 x86_64}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY="$(scripts/signing-cert.sh find 2>/dev/null || true)"
+    SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+fi
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "warning: signing ad-hoc. macOS will forget Accessibility and Screen Recording for this build." >&2
+    echo "         Run scripts/signing-cert.sh (see its header) to keep them across builds." >&2
+fi
+# Only a Developer ID is notarisable; a self-signed identity just keeps the signature stable.
+DEVELOPER_ID=0
+if [[ "$SIGN_IDENTITY" == *"Developer ID"* ]]; then DEVELOPER_ID=1; fi
 SPARKLE_ED_PUBLIC_KEY="${SPARKLE_ED_PUBLIC_KEY:-__SPARKLE_PUBLIC_KEY__}"
 
 arch_flags=()
@@ -62,9 +75,13 @@ if ! grep -q "@executable_path/../Frameworks" <<< "$RPATHS"; then
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/StageOne"
 fi
 
+# iCloud Drive (Documents, Desktop) and Finder add extended attributes such as tags, which
+# codesign rejects ("resource fork, Finder information, or similar detritus not allowed").
+xattr -cr "$APP"
+
 # Sign inside out (no --deep): Sparkle's helpers, the framework, the CLI, then the app.
 sign_flags=(--force --sign "$SIGN_IDENTITY")
-if [ "$SIGN_IDENTITY" != "-" ]; then sign_flags+=(--options runtime --timestamp); fi
+if [ "$DEVELOPER_ID" = "1" ]; then sign_flags+=(--options runtime --timestamp); fi
 FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 for item in "$FW/XPCServices/Installer.xpc" "$FW/Autoupdate" "$FW/Updater.app"; do
     if [ -e "$item" ]; then codesign "${sign_flags[@]}" "$item"; fi
@@ -76,8 +93,12 @@ codesign "${sign_flags[@]}" "$APP/Contents/Frameworks/Sparkle.framework"
 codesign "${sign_flags[@]}" --identifier africa.venusone.StageOne.stage "$APP/Contents/Helpers/stage"
 codesign "${sign_flags[@]}" --entitlements Resources/StageOne.entitlements "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
+codesign --display --requirements - "$APP" 2>/dev/null | grep -i designated || true
 echo "Built $APP ($VERSION, build $BUILD)"
 
 if [ "${NO_DMG:-0}" != "1" ]; then
-    VERSION="$VERSION" SIGN_IDENTITY="$SIGN_IDENTITY" scripts/make-dmg.sh "$APP"
+    # The DMG is only signed with a Developer ID (it is what Gatekeeper checks).
+    DMG_IDENTITY="-"
+    if [ "$DEVELOPER_ID" = "1" ]; then DMG_IDENTITY="$SIGN_IDENTITY"; fi
+    VERSION="$VERSION" SIGN_IDENTITY="$DMG_IDENTITY" scripts/make-dmg.sh "$APP"
 fi

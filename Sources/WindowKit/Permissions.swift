@@ -17,6 +17,33 @@ public enum Permissions {
 
     public static func requestScreenRecording() { _ = CGRequestScreenCaptureAccess() }
 
+    /// Clears Stage One's own Accessibility and Screen Recording rows in Privacy & Security.
+    ///
+    /// After an update to a build signed differently, macOS keeps the old row switched on but no
+    /// longer matches it to the app, so calls are refused while the switch still looks on.
+    /// Removing the stale rows lets the next grant create a fresh one that matches this build,
+    /// without the user hunting for the − button. Only touches this app's bundle id.
+    @discardableResult
+    public static func resetStaleGrants() -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        var ok = true
+        for service in ["Accessibility", "ScreenCapture"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            p.arguments = ["reset", service, bundleID]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            do {
+                try p.run()
+                p.waitUntilExit()
+                ok = ok && p.terminationStatus == 0
+            } catch {
+                ok = false
+            }
+        }
+        return ok
+    }
+
     public static func openAccessibilitySettings() {
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
