@@ -4,11 +4,12 @@ date: 2026-12-25
 type: feat
 artifact_contract: ce-unified-plan/v1
 product_contract_source: ce-brainstorm
+execution: code
 ---
 
 # Smart layer: stage context, find and smart paste
 
-Brainstorm output (ce-brainstorm). Product decisions only; the Planning Contract and units come in `ce-plan`.
+Brainstorm (ce-brainstorm, 2026-12-25) and plan (ce-plan, same day). Lee chose **context first** on 2026-12-25, so this plan covers phase 1: SO-140, SO-141 and SO-142 (R1 to R5, R10). Phases 2 and 3 keep their product contract here and get their own plan section when they start.
 
 ## Goal Capsule
 - **Objective:** Stage One knows what is *in* each stage, not only where its windows sit. Lee can hand a whole stage to an AI tool in one keystroke, find any text he saw on any stage, and paste with the context of the stage he is working in.
@@ -70,6 +71,77 @@ Later, optional: on-device stage names and one-line stage summaries with Apple's
 | SO-146 | Paste with source and paste as table | P2 | S |
 | SO-147 | Searchable Rewind (opt-in) | P2 | M |
 | SO-148 | On-device stage names and summaries | P3 | M |
+
+## Planning Contract
+
+### Key Technical Decisions
+- KTD1. **Text comes from a pure collector over an abstract tree.** `StageOneCore` gets `TextCollector`, which walks any `TextNode` (role, subrole, value, title, children) with caps on nodes, depth, characters and time, skips secure fields, drops duplicates and joins lines. WindowKit only adapts `AXUIElement` to `TextNode`. This keeps the hard logic testable on CI without a Mac screen, as CLAUDE.md asks.
+- KTD2. **Accessibility reads run off the main actor with a timeout.** Each app element gets `AXUIElementSetMessagingTimeout(0.25)` and each window a 150 ms walk budget, on a detached task. A hung app can then cost one window's text, not freeze the strip. Results hop back to the main actor.
+- KTD3. **Chrome and Electron apps are asked for their tree.** Before reading, set `AXManualAccessibility` (Electron) and `AXEnhancedUserInterface` (Chromium) to true on the app element, as screen readers do, and restore `AXEnhancedUserInterface` afterwards because it slows some apps' window animations.
+- KTD4. **URL and path come from standard attributes.** File path from the window's `AXDocument`; web URL from the first `AXWebArea`'s `AXURL`; selection from the focused element's `AXSelectedText`. No AppleScript (it needs the Automation permission per app).
+- KTD5. **The card is one pasteboard item plus files on disk.** The item carries Markdown as `public.utf8-plain-text` and one contact-sheet PNG of all windows as `public.png`, because most chat boxes read only the first item. Each stageshot is also saved to `~/Library/Application Support/StageOne/Stageshots/<time>/` (`stage.md`, `window-1.jpg`, …), kept for 24 hours or the last 10, and the toast drags those files out. Writing the clipboard never triggers the macOS 26 paste alert; only reading does.
+- KTD6. **Images cross the socket as file paths, not bytes.** `CommandReply` gains `context: StageContext?` (Codable, in Core) whose windows carry `imagePath`. `stage mcp` reads the JPEGs and returns them as MCP `image` content (base64, max 1280 px wide, at most 8 windows). The CLI socket protocol and size stay as they are.
+- KTD7. **Two triggers, one action.** Double-tap ⌥ is detected from a global `flagsChanged` monitor by a pure `DoubleTapDetector` in Core (two clean ⌥ presses within 350 ms, no other key or modifier between). A normal shortcut, `LayoutShortcut.stageshot` (default ⌃⌥S, through Carbon like the others), works even when the monitor can't run. Double-tap can be turned off in Settings › Shortcuts.
+- KTD8. **The private list is the one filter.** `PrivateList.isPrivate` (Meeting mode, SO-111) decides what is skipped in stageshots, `find` and MCP, whether or not Meeting mode is on. Skipped windows are named in the card as "1 private window left out".
+- KTD9. **`find` in phase 1 reads live, no index.** `find` walks windows of every group with the same collector and caps (at most 40 windows, 2 s total), matching case- and diacritic-insensitively. The cached index and ⌘K UI are SO-143.
+
+## Implementation Units
+
+### U1. Text collector and stage context model (SO-140, pure)
+- **Goal:** turn any accessibility-like tree into clean, capped text, and define the context card.
+- **Requirements:** R2, R3
+- **Dependencies:** none
+- **Files:** `Sources/StageOneCore/StageContext.swift` (new: `TextNode`, `TextCollector`, `WindowContext`, `StageContext`, `StageContext.markdown()`), `Tests/StageOneCoreTests/StageContextTests.swift`
+- **Approach:** depth-first walk; keep values of text roles (`AXStaticText`, `AXTextArea`, `AXTextField`, `AXHeading`, `AXLink` title, `AXCell` value); skip `AXSecureTextField` subtrees and hidden nodes; collapse whitespace; drop a line equal to the previous one; stop at 4,000 nodes, depth 60, 20,000 characters or the deadline and set `truncated`. Markdown: `## Stage: <group>` then `### <App> · <title>`, path or URL line, `> selection` block, fenced text, and a footer naming left-out private windows. Follow `MeetingMode.swift`'s style for value types.
+- **Test Scenarios:** nested tree → lines in reading order; secure field under a form → its value absent; 30k characters → exactly 20k kept and `truncated`; repeated toolbar labels → one copy; node cap reached → stops and `truncated`; markdown for 2 windows plus 1 private → both headed sections and "1 private window left out"; a window with no text → section says "No text available (picture only)".
+- **Verification:** `swift test --filter StageContextTests` green on CI.
+
+### U2. Accessibility text reader (SO-140, WindowKit)
+- **Goal:** read a live window into a `WindowContext`.
+- **Requirements:** R2, R4
+- **Dependencies:** U1
+- **Files:** `Sources/WindowKit/WindowText.swift` (new), `Sources/WindowKit/AX.swift` (add `children`, `setMessagingTimeout`)
+- **Approach:** `AXNode: TextNode` wrapper (`@unchecked Sendable`); KTD2 timeout and detached task; KTD3 flags; KTD4 attributes. Returns nil text with a reason when Accessibility is not trusted.
+- **Test Scenarios:** no unit test (needs live apps). Substitute: a `stage context --json` run on Lee's Mac against TextEdit, Safari, VS Code and Slack, checked by eye; recorded in the PR.
+- **Verification:** builds on CI; manual run above.
+
+### U3. Stageshot capture and card (SO-141)
+- **Goal:** one keystroke puts the stage on the clipboard and shows a toast.
+- **Requirements:** R1, R2, R3, R4
+- **Dependencies:** U1, U2
+- **Files:** `Sources/StageOneApp/StageshotService.swift` (new), `Sources/WindowKit/Thumbnails.swift` (add `capture(ids:maxWidth:)` at full quality), `Sources/StageOneCore/StageContext.swift` (contact-sheet layout math: `SheetLayout.frames(for sizes:, width:)`), `Sources/StageOneApp/Toast.swift` (thumbnail row and drag), `Tests/StageOneCoreTests/StageContextTests.swift`
+- **Approach:** windows of the active group minus private ones; text and pictures captured concurrently; write files (KTD5), prune old folders, put the pasteboard item, show "Stage copied: N windows" with what was left out and why (no Screen Recording → "text only", no Accessibility → "pictures only", each with an Open Settings action from `PermissionGuide`).
+- **Test Scenarios (pure parts):** sheet layout of 1, 3 and 7 windows fits the width with equal gutters and keeps aspect ratios; pruning keeps the newest 10 and drops folders older than 24 h.
+- **Verification:** CI green; on a Mac, 6 windows copy in under 1 s (timed with `os_signpost` in the PR), and pasting into TextEdit gives Markdown, into Preview gives the sheet.
+
+### U4. Triggers (SO-141)
+- **Goal:** double-tap ⌥ and ⌃⌥S both run Stageshot.
+- **Requirements:** R1
+- **Dependencies:** U3
+- **Files:** `Sources/StageOneCore/Shortcuts.swift` (add `.stageshot`, default ⌃⌥S, conflict check; leave it out of `layouts` like `.commandBar`), `Sources/StageOneCore/DoubleTap.swift` (new), `Sources/StageOneApp/LayoutHotKeys.swift`, `Sources/StageOneApp/StageshotService.swift`, `Sources/StageOneApp/SettingsWindow.swift` (toggle), `Tests/StageOneCoreTests/ShortcutTests.swift`, `Tests/StageOneCoreTests/DoubleTapTests.swift`
+- **Approach:** KTD7; the detector takes `(modifiers, isKeyDown, time)` events and returns `.fire` once.
+- **Test Scenarios:** ⌥ down-up-down-up within 350 ms → fires once; 400 ms gap → nothing; ⌥ then ⌘ → nothing; ⌥⌥ while holding ⇧ → nothing; a key press between → nothing; triple tap → fires once; ⌃⌥S conflicts with an existing layout shortcut → reported.
+- **Verification:** tests green; Settings shows both.
+
+### U5. Agent bridge (SO-142)
+- **Goal:** agents and the CLI can read a stage and search window text.
+- **Requirements:** R3, R5, R10
+- **Dependencies:** U1, U2, U3
+- **Files:** `Sources/StageOneCore/Command.swift` (`.context(group: String?)`, `.find(String)`, `.stageshot`; `CommandReply.context`, `CommandReply.hits`), `Sources/StageOneCore/MCP.swift` (three read-only tools, image content), `Sources/StageOneApp/CommandRouter.swift`, `Sources/stage/Commands.swift` (`stage context [group] [--json]`, `stage find <text>`), `Sources/stage/MCP.swift` (load image paths), `Tests/StageOneCoreTests/MCPTests.swift`, `docs/BACKLOG.md`
+- **Approach:** tools have `changesDesk: false` so they run without the confirm toast; `stageshot` over MCP returns the card but does not touch the clipboard unless `copy` is "true". `find` per KTD9 returns group, app, title and a 120-character snippet per hit. Image loading sits behind a closure so `MCPServer` stays pure and testable. No `stageone://` link reads the screen: a web page could trigger it.
+- **Test Scenarios:** `tools/list` includes the three tools with `readOnlyHint` true; `get_stage_context` with a fake reply of 2 windows → one text item plus 2 image items with `image/jpeg`; a missing image file → text only, no error; `find` with empty text → invalid-argument error; `find` hits → text list and `structuredContent.hits`; group name fuzzy-matched like `restore_scene`.
+- **Verification:** MCP tests green; on a Mac, Claude Code with `stage mcp` configured answers "what's on my stage" with the window list.
+
+## Verification Contract
+- `swift build && swift test` on the macos-15 CI workflow for every PR (cloud threads have no Swift toolchain).
+- Manual checks on Lee's Mac through Remote Control, listed per unit, after the reliability thread's permission fixes are merged.
+- SO-130 budget still holds: no new timers or monitors run when Stageshot is idle besides the ⌥ flags monitor.
+
+## Definition of Done
+- SO-140, SO-141 and SO-142 merged as three PRs in that order, each titled `SO-xxx: <title>`, each with green CI.
+- E15 stories in `docs/BACKLOG.md` ticked for what shipped.
+- Nothing captured from a private window in any output, checked by the U1 test and one manual run.
+- No abandoned attempts left in the diffs.
 
 ## Sources
 - Codex Appshots: https://pasqualepillitteri.it/en/news/3135/codex-appshots-command-command-mac and https://9to5mac.com/2026/05/21/codex-for-mac-updated-with-new-appshots-feature-that-instantly-gives-chat-context/
