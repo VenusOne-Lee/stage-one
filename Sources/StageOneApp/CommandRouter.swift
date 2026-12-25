@@ -127,24 +127,30 @@ enum CommandRouter {
         }
     }
 
-    /// Reads every non-private window on every stage (up to 40) and matches the text.
-    static func findText(_ query: String, maxWindows: Int = 40) async -> [FindHit] {
+    /// Reads every non-private window on every stage and matches the text.
+    static func findText(_ query: String) async -> [FindHit] {
+        var hits: [FindHit] = []
+        for read in readWindows() {
+            let w = await read.value
+            if let h = TextFinder.hit(query, in: w.context, group: w.group) { hits.append(h) }
+        }
+        return hits
+    }
+
+    /// Starts reading every non-private window on every stage (up to `limit`), all at once,
+    /// in strip order.
+    static func readWindows(limit: Int = 40) -> [Task<ReadWindow, Never>] {
         let c = StageController.shared
         guard c.isRunning else { return [] }
         var items: [(group: String, window: TrackedWindow)] = []
         for g in c.desk.groups {
-            let all = g.windowIDs.compactMap { c.inventory[$0] }
+            let all = g.windowIDs.compactMap { c.inventory[$0] ?? c.inventory.fullscreen[$0] }
             let kept = StageContext.filter(all, privateList: Preferences.shared.privateList, bundleID: \.bundleID, title: \.title).kept
             items += kept.map { (group: g.name, window: $0) }
         }
-        let reads = items.prefix(maxWindows).map { item in
-            (item.group, Task { await WindowText.read(item.window) })
+        return items.prefix(limit).map { item in
+            Task { ReadWindow(id: item.window.id, group: item.group, context: await WindowText.read(item.window)) }
         }
-        var hits: [FindHit] = []
-        for (group, task) in reads {
-            if let h = TextFinder.hit(query, in: await task.value, group: group) { hits.append(h) }
-        }
-        return hits
     }
 
     /// Hook for SO-060 (Rewind).

@@ -3,6 +3,51 @@ import XCTest
 
 /// SO-080: the command bar's filtering and selection.
 final class PaletteTests: XCTestCase {
+    // SO-143: text inside windows
+
+    private func read(_ id: UInt32, _ group: String, _ title: String, _ text: String?) -> ReadWindow {
+        ReadWindow(id: id, group: group, context: WindowContext(app: "Notes", bundleID: "com.apple.Notes", title: title, text: text))
+    }
+
+    func testTextInsideAWindowIsFoundBelowTitles() {
+        let windows = [read(7, "Admin", "Untitled", "Totals\nInvoice 2041 is due on Friday"), read(8, "Build", "Untitled", "nothing here")]
+        let titled = PaletteItem(.window, "Invoice list", hint: "Admin", action: .focusWindow(9))
+        let rows = Palette.search([titled], windows: windows, query: "invoice")
+        XCTAssertEqual(rows.map(\.kind), [.window, .text])
+        XCTAssertEqual(rows.last?.action, .focusWindow(7))
+        XCTAssertEqual(rows.last?.title, "Totals Invoice 2041 is due on Friday")
+        XCTAssertEqual(rows.last?.hint, "Notes · Admin")
+    }
+
+    func testTextRowsSkipTitleMatchesShortQueriesAndUnreadWindows() {
+        let titled = read(1, "Admin", "Invoice 2041", "Invoice 2041")
+        XCTAssertTrue(Palette.textRows([titled], query: "invoice").isEmpty)
+        XCTAssertTrue(Palette.textRows([read(2, "A", "", "i")], query: "i").isEmpty)
+        XCTAssertTrue(Palette.textRows([read(3, "A", "", nil)], query: "invoice").isEmpty)
+    }
+
+    func testTextRowsAreLimitedAndLateOnesGoLast() {
+        let windows = (0..<10).map { read(UInt32($0), "A", "", "invoice \($0)") }
+        let early = Palette.search([], windows: Array(windows.prefix(2)), query: "invoice")
+        let all = Palette.search([], windows: windows, query: "invoice")
+        XCTAssertEqual(all.count, Palette.textLimit)
+        XCTAssertEqual(Array(all.prefix(2)), early)
+    }
+
+    func testSearching40FullWindowsTakesUnder300ms() {
+        let line = "Réunion notes about the quarterly budget and who owns what\n"
+        let text = String(repeating: line, count: 20_000 / line.count)
+        let windows = (0..<40).map { read(UInt32($0), "A", "Window \($0)", text) }
+        var best = Double.infinity
+        for _ in 0..<3 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            XCTAssertTrue(Palette.search([], windows: windows, query: "not in there").isEmpty)
+            best = min(best, Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+        }
+        print("Searched 40 windows of 20,000 characters in \(best) ms")
+        XCTAssertLessThan(best, 300)
+    }
+
     let g = UUID()
     var items: [PaletteItem] {
         [

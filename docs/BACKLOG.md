@@ -368,7 +368,7 @@ Acceptance:
 - [x] `stage mcp` adds read-only `get_stage_context`, `find` and `stageshot`; `stage context` and `stage find` do the same on the command line.
 ### SO-143 · Find inside windows in ⌘K · P1 · M
 Acceptance:
-- [ ] ⌘K matches text inside windows of every stage in under 300 ms on a warm index; picking a hit brings its stage and window forward.
+- [x] ⌘K matches text inside windows of every stage in under 300 ms on a warm index; picking a hit brings its stage and window forward.
 ### SO-144 · OCR fallback with Vision · P2 · S
 Acceptance:
 - [ ] When an app exposes no text, on-device Vision OCR reads its picture, on demand only.
