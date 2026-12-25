@@ -13,7 +13,9 @@ Pull request CI (`ci.yml`) only builds, tests, bundles an ad-hoc signed DMG and 
    - copies `Sparkle.framework` into `Contents/Frameworks` and adds the
      `@executable_path/../Frameworks` rpath,
    - signs inside out. With a Developer ID identity it adds the hardened runtime and a secure
-     timestamp; otherwise it signs ad-hoc.
+     timestamp; otherwise it signs with the stable "Stage One Self-Signed" identity
+     (`STAGEONE_SIGNING_*` secrets), and only ad-hoc when neither exists. Never change or
+     regenerate that identity: a new one makes macOS forget every user's permissions once.
 4. `scripts/smoke-test.sh` launches the bundle to check dyld, the CLI and the icon.
 5. `scripts/notarize.sh` notarises the app with `xcrun notarytool submit --wait` and staples it.
 6. `scripts/make-dmg.sh` builds `StageOne-<version>.dmg`; it is signed, notarised and stapled too.
@@ -33,6 +35,8 @@ Set these under Settings > Secrets and variables > Actions.
 
 | Name | Kind | What it is |
 | --- | --- | --- |
+| `STAGEONE_SIGNING_P12` | secret | The "Stage One Self-Signed" identity, base64 .p12 from `scripts/signing-cert.sh create`. Used when there is no Developer ID, by CI and releases, so every build has the same signature and keeps its permissions |
+| `STAGEONE_SIGNING_PASSWORD` | secret | Its .p12 password |
 | `MACOS_CERT_P12` | secret | Developer ID Application certificate and key, exported as .p12, base64: `base64 -i cert.p12 \| pbcopy` |
 | `MACOS_CERT_PASSWORD` | secret | The .p12 export password |
 | `APPLE_ID` | secret | Apple ID email used for notarisation |

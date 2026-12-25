@@ -80,10 +80,14 @@ struct AccessCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Stage One can't see your windows")
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-            Text("macOS stopped honouring Stage One's Accessibility permission, which happens after an update. In Privacy & Security › Accessibility, select Stage One, remove it with −, then drag it back in with the tile that appears.")
+            Text("macOS stopped honouring Stage One's Accessibility permission, which happens after an update. Repair clears the old entry, then drag Stage One back in with the tile that appears.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open Accessibility") { AccessibilityGuide.shared.show() }
+            Button("Repair access") {
+                // The stale row is what blocks a fresh grant, so clear it before opening Settings.
+                Permissions.resetStaleGrants()
+                AccessibilityGuide.shared.show()
+            }
             .buttonStyle(StageButtonStyle(kind: .spot))
         }
         .padding(12)

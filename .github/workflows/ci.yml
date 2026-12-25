@@ -1,6 +1,7 @@
 name: CI
 
-# Pull requests and main: build, test, bundle (ad-hoc signed) and upload the DMG.
+# Pull requests and main: build, test, bundle (signed with the Stage One identity when the
+# STAGEONE_SIGNING_* secrets exist, else ad-hoc) and upload the DMG.
 # Tagged releases (sign, notarise, publish) live in release.yml.
 on:
   push:
@@ -27,6 +28,14 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Import Stage One signing identity
+        # Same identity for every build, so Accessibility and Screen Recording survive updates.
+        # Secrets aren't passed to pull requests from forks; those builds are signed ad-hoc.
+        env:
+          STAGEONE_SIGNING_P12: ${{ secrets.STAGEONE_SIGNING_P12 }}
+          STAGEONE_SIGNING_PASSWORD: ${{ secrets.STAGEONE_SIGNING_PASSWORD }}
+        if: env.STAGEONE_SIGNING_P12 != '' && env.STAGEONE_SIGNING_PASSWORD != ''
+        run: scripts/signing-cert.sh import
       - name: Bundle app and DMG
         run: VERSION="0.1.0-dev.${{ github.run_number }}" scripts/build-app.sh
       - name: Smoke test
@@ -37,6 +46,9 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.alfredworkflow
+      - name: Remove signing keychain
+        if: always() && env.SIGNING_KEYCHAIN != ''
+        run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
   raycast:
     # SO-093: the Raycast extension typechecks and builds.
