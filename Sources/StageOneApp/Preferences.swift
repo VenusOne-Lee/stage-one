@@ -49,6 +49,17 @@ final class Preferences: ObservableObject {
         set { d.set(newValue, forKey: "desk") }
     }
 
+    /// SO-150: the login `savedDesk` belongs to; its window ids mean nothing in another one.
+    var deskLogin: String? {
+        get { d.string(forKey: "deskLogin") }
+        set { d.set(newValue, forKey: "deskLogin") }
+    }
+    /// SO-150: the last session is still being restored.
+    var restoreOpen: Bool {
+        get { d.bool(forKey: "restoreOpen") }
+        set { d.set(newValue, forKey: "restoreOpen") }
+    }
+
     /// SO-014: the desks of Spaces that aren't showing, and which Space the desk belongs to.
     var savedSpaceDesks: Data? {
         get { d.data(forKey: "spaceDesks") }

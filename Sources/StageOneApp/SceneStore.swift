@@ -55,6 +55,8 @@ final class SceneStore: ObservableObject {
 /// Turns the live desk into a scene and back.
 @MainActor
 enum Scenes {
+    private static var remembered: [UInt32: WindowSnapshot] = [:]
+
     /// The live desk as a scene (frames of parked windows are their return frames).
     static func capture(name: String) -> StageScene {
         let c = StageController.shared
@@ -62,6 +64,11 @@ enum Scenes {
         for (id, var snap) in windows {
             if let f = c.parking.savedFrame(id) { snap.frame = f; windows[id] = snap }
         }
+        // Windows on another Space, minimised or in full screen aren't listed, but still belong
+        // to their group: save them as they were last seen.
+        windows.merge(remembered.filter { c.inventory.aliveIDs.contains($0.key) }) { now, _ in now }
+        windows.merge(c.inventory.fullscreen.mapValues(\.snapshot)) { before, _ in before }
+        remembered = windows
         var scene = StageScene(name: name, desk: c.desk, windows: windows, layouts: ScreenLayouts.all())
         // Relaunch hints: how to bring each window back if its app is closed.
         for g in scene.groups.indices {

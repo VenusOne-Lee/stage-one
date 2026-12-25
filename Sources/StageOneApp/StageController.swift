@@ -45,7 +45,7 @@ final class StageController: ObservableObject {
     func start() {
         guard !started, Permissions.accessibility else { return }
         started = true
-        inventory.onChange = { [weak self] in self?.inventoryChanged() }
+        inventory.onChange = nil  // set below, once the desk is ready for this login's windows
         inventory.onEvent = { [weak self] e in self?.handle(e) }
         inventory.floatingBundleIDs = Uncooperative.floating(prefs.appExceptions)
         focus.onFocus = { [weak self] id, byUser in self?.focused(id, byUser: byUser) }
@@ -56,16 +56,19 @@ final class StageController: ObservableObject {
         }
         inventory.start()
         parking.reconcile(with: inventory)
-        let stale = desk.groups.isEmpty || desk.groups.allSatisfy({ $0.windowIDs.allSatisfy { !inventory.aliveIDs.contains($0) } })
-        if !stale { desk.dropEmptyGroups() }
+        let newLogin = !SessionRestore.sameLogin
+        let stale = newLogin || desk.groups.isEmpty || desk.groups.allSatisfy({ $0.windowIDs.allSatisfy { !inventory.aliveIDs.contains($0) } })
+        if newLogin { spaceDesks = SpaceDesks(); spaceKey = nil }
         if stale {
             desk = Desk()
-            importWindowsByApp()
-            // After a restart window ids are new: bring back the last session by identity.
-            if let last = SessionAutosave.lastSession(), !inventory.windows.isEmpty {
-                SceneRestore.restore(last, undoable: false, relaunch: false, quiet: true)
-                Preferences.shared.currentScene = nil
-            }
+            if !SessionRestore.shared.begin() { importWindowsByApp() }
+        } else {
+            desk.dropEmptyGroups()
+            SessionRestore.shared.resume()
+        }
+        inventory.onChange = { [weak self] in
+            SessionRestore.shared.windowsChanged()
+            self?.inventoryChanged()
         }
         inventoryChanged()
         enforceStage()
@@ -514,7 +517,7 @@ final class StageController: ObservableObject {
         if g.id == desk.activeID {
             lastFocused[g.id] = id
         } else if parking.isParked(id) {
-            if byUser {
+            if byUser, !SessionRestore.shared.ignoresFocus {
                 lastFocused[g.id] = id
                 switchTo(g.id)
             } else {
